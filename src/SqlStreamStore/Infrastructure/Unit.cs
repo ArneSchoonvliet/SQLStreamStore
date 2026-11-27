@@ -67,7 +67,7 @@ namespace SqlStreamStore.Infrastructure
         /// <returns>
         /// true if the specified System.Object is a Unit value; otherwise, false.
         /// </returns>
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             return obj is Unit;
         }

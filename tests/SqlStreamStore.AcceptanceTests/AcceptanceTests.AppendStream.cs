@@ -2,6 +2,7 @@
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading.Tasks;
     using Shouldly;
     using SqlStreamStore.Streams;
@@ -311,6 +312,69 @@
             var result = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
 
             result.CurrentVersion.ShouldBe(2);
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_stream_second_time_with_expected_version_empty_stream_and_same_messages_then_should_be_idempotent()
+        {
+            const string streamId = "stream-1";
+            await Store.AppendToStream(streamId, ExpectedVersion.NoStream, new NewStreamMessage[0]);
+            var first = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            var second = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            second.CurrentVersion.ShouldBe(2);
+            second.CurrentPosition.ShouldBe(first.CurrentPosition);
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages.Length.ShouldBe(3);
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_stream_with_expected_version_empty_stream_and_stream_has_other_messages_then_should_throw()
+        {
+            const string streamId = "stream-1";
+            await Store.AppendToStream(streamId, ExpectedVersion.NoStream, CreateNewStreamMessages(1, 2, 3));
+
+            var exception = await Record.ExceptionAsync(() =>
+                Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(4)));
+
+            exception.ShouldBeOfType<WrongExpectedVersionException>(
+                ErrorMessages.AppendFailedWrongExpectedVersion(streamId, ExpectedVersion.EmptyStream));
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages.Length.ShouldBe(3);
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_stream_with_expected_version_empty_stream_and_additional_messages_then_should_throw()
+        {
+            const string streamId = "stream-1";
+            await Store.AppendToStream(streamId, ExpectedVersion.NoStream, CreateNewStreamMessages(1, 2, 3));
+
+            var exception = await Record.ExceptionAsync(() =>
+                Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3, 4)));
+
+            exception.ShouldBeOfType<WrongExpectedVersionException>(
+                ErrorMessages.AppendFailedWrongExpectedVersion(streamId, ExpectedVersion.EmptyStream));
+            (await Store.ReadStreamHeadVersion(streamId)).ShouldBe(2);
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_stream_with_expected_version_empty_stream_and_first_message_was_deleted_then_should_throw()
+        {
+            // The stream is not empty: it is at version 2 and only has a hole at version 0. Appending must
+            // not fill that hole, which would move the stream back to version 0.
+            const string streamId = "stream-1";
+            var messages = CreateNewStreamMessages(1, 2, 3);
+            await Store.AppendToStream(streamId, ExpectedVersion.NoStream, messages);
+            await Store.DeleteMessage(streamId, messages[0].MessageId);
+
+            var exception = await Record.ExceptionAsync(() =>
+                Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(4)));
+
+            exception.ShouldBeOfType<WrongExpectedVersionException>(
+                ErrorMessages.AppendFailedWrongExpectedVersion(streamId, ExpectedVersion.EmptyStream));
+            (await Store.ReadStreamHeadVersion(streamId)).ShouldBe(2);
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages
+                .Select(message => message.StreamVersion)
+                .ShouldBe(new[] { 1, 2 });
         }
 
         [Fact, Trait("Category", "AppendStream")]

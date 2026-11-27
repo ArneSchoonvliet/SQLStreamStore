@@ -1,4 +1,5 @@
-﻿
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+
 
 // Original idea by Stephen Toub: http://blogs.msdn.com/b/pfxteam/archive/2012/02/11/10266923.aspx
 

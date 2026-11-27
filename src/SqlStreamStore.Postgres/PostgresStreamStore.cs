@@ -7,7 +7,7 @@
     using System.Threading.Tasks;
     using Npgsql;
     using SqlStreamStore.Infrastructure;
-    using SqlStreamStore.Logging;
+    using Microsoft.Extensions.Logging;
     using SqlStreamStore.PgSqlScripts;
     using SqlStreamStore.Subscriptions;
 
@@ -21,26 +21,33 @@
         private readonly NpgsqlDataSource _dataSource;
         private readonly Lazy<IStreamStoreNotifier> _streamStoreNotifier;
 
-        public const int CurrentVersion = 3;
+        /// <summary>
+        ///     The version of the database schema that this version of the store needs.
+        ///     <see cref="CheckSchema"/> compares it with the version the database reports.
+        /// </summary>
+        /// <remarks>
+        ///     Both <see cref="CreateSchemaIfNotExists"/> and <see cref="GetMigrationScript"/> stamp the
+        ///     database with this number, so increase it with every change to the SQL scripts: that is
+        ///     the only way <see cref="CheckSchema"/> can tell that a database still has the old ones.
+        /// </remarks>
+        public const int CurrentVersion = 6;
 
         /// <summary>
         ///     Initializes a new instance of <see cref="PostgresStreamStore"/>
         /// </summary>
         /// <param name="settings">A settings class to configure this instance.</param>
-        public PostgresStreamStore(PostgresStreamStoreSettings settings) : base(settings.GetUtcNow, settings.LogName, settings.GapHandlingSettings)
+        public PostgresStreamStore(PostgresStreamStoreSettings settings) : base(settings.GetUtcNow, settings.LoggerFactory, settings.GapHandlingSettings)
         {
             _settings = settings;
             _schema = new Schema(_settings.Schema);
             _dataSource = _settings.DataSource;
             _streamStoreNotifier = new Lazy<IStreamStoreNotifier>(() =>
             {
-                if(_settings.CreateStreamStoreNotifier == null)
-                {
-                    throw new InvalidOperationException(
+                var createStreamStoreNotifier = _settings.CreateStreamStoreNotifier
+                    ?? throw new InvalidOperationException(
                         "Cannot create notifier because supplied createStreamStoreNotifier was null");
-                }
 
-                return settings.CreateStreamStoreNotifier.Invoke(this);
+                return createStreamStoreNotifier.Invoke(this);
             });
         }
 
@@ -90,7 +97,8 @@
         }
 
         /// <summary>
-        ///     Drops all tables related to this store instance.
+        ///     Drops everything <see cref="CreateSchemaIfNotExists"/> created for this store instance:
+        ///     its tables, sequences, functions and type. The schema itself is kept.
         /// </summary>
         /// <param name="cancellationToken">The cancellation instruction.</param>
         /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
@@ -113,7 +121,8 @@
         }
 
         /// <summary>
-        ///     Checks the store schema for the correct version.
+        ///     Checks the store schema for the correct version. When it does not match, run the script
+        ///     from <see cref="GetMigrationScript"/>.
         /// </summary>
         /// <param name="cancellationToken"></param>
         /// <returns>A <see cref="CheckSchemaResult"/> representing the result of the operation.</returns>
@@ -124,13 +133,13 @@
                 using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 using(var command = BuildFunctionCommand(_schema.ReadSchemaVersion, transaction))
                 {
-                    var result = (int)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    var result = (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
                     return new CheckSchemaResult(result, CurrentVersion);
                 }
             }
         }
 
-        private Func<CancellationToken, Task<string>> GetJsonData(PostgresqlStreamId streamId, int version) => async cancellationToken =>
+        private Func<CancellationToken, Task<string?>> GetJsonData(PostgresqlStreamId streamId, int version) => async cancellationToken =>
         {
             using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
             using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
@@ -182,54 +191,65 @@
                 using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
                 using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    var deletedMessageIds = new List<Guid>();
-                    using(var command = BuildFunctionCommand(
-                              _schema.Scavenge,
-                              transaction,
-                              Parameters.StreamId(streamIdInfo.PostgresqlStreamId)))
-                    using(var reader = await command
-                              .ExecuteReaderAsync(cancellationToken)
-                              .ConfigureAwait(false))
-                    {
-                        while(await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        {
-                            deletedMessageIds.Add(reader.GetGuid(0));
-                        }
-                    }
-
-                    Logger.Info(
-                        "Found {count} message(s) for stream {streamId} to scavenge.",
-                        deletedMessageIds.Count,
-                        streamIdInfo.PostgresqlStreamId);
-
-                    if(deletedMessageIds.Count > 0)
-                    {
-                        Logger.Debug(
-                            "Scavenging the following messages on stream {streamId}: {messageIds}",
-                            streamIdInfo.PostgresqlStreamId,
-                            deletedMessageIds);
-
-                        await DeleteEventsInternal(
-                            streamIdInfo,
-                            deletedMessageIds.ToArray(),
-                            transaction,
-                            cancellationToken).ConfigureAwait(false);
-                    }
+                    var count = await ScavengeInTransaction(streamIdInfo, transaction, cancellationToken)
+                        .ConfigureAwait(false);
 
                     await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-                    return deletedMessageIds.Count;
+                    return count;
                 }
             }
             catch(Exception ex)
             {
-                Logger.WarnException(
-                    "Scavenge attempt failed on stream {streamId}. Another attempt will be made when this stream is written to.",
+                Logger.LogWarning(
                     ex,
+                    "Scavenge attempt failed on stream {streamId}. Another attempt will be made when this stream is written to.",
                     streamIdInfo.PostgresqlStreamId.IdOriginal);
             }
 
             return -1;
+        }
+
+        private async Task<int> ScavengeInTransaction(
+            StreamIdInfo streamIdInfo,
+            NpgsqlTransaction transaction,
+            CancellationToken cancellationToken)
+        {
+            var deletedMessageIds = new List<Guid>();
+            using(var command = BuildFunctionCommand(
+                      _schema.Scavenge,
+                      transaction,
+                      Parameters.StreamId(streamIdInfo.PostgresqlStreamId)))
+            using(var reader = await command
+                      .ExecuteReaderAsync(cancellationToken)
+                      .ConfigureAwait(false))
+            {
+                while(await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    deletedMessageIds.Add(reader.GetGuid(0));
+                }
+            }
+
+            Logger.LogInformation(
+                "Found {count} message(s) for stream {streamId} to scavenge.",
+                deletedMessageIds.Count,
+                streamIdInfo.PostgresqlStreamId);
+
+            if(deletedMessageIds.Count > 0)
+            {
+                Logger.LogDebug(
+                    "Scavenging the following messages on stream {streamId}: {messageIds}",
+                    streamIdInfo.PostgresqlStreamId,
+                    deletedMessageIds);
+
+                await DeleteEventsInternal(
+                    streamIdInfo,
+                    deletedMessageIds.ToArray(),
+                    transaction,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return deletedMessageIds.Count;
         }
 
         /// <summary>
@@ -242,9 +262,17 @@
         }
 
         /// <summary>
-        /// Returns the script that can be used to migrate to the latest schema version 5.
+        ///     Returns the script that upgrades an existing database to <see cref="CurrentVersion"/>.
         /// </summary>
-        /// <returns>The database creation script.</returns>
+        /// <remarks>
+        ///     <list type="bullet">
+        ///     <item>It upgrades any database that was created or migrated by package version 4.0.1 or
+        ///     later. Older databases are not covered: they lack the <c>messages.transaction_id</c>
+        ///     column, which the migration script of package 4.0.1 adds.</item>
+        ///     <item>Run it in a transaction. It is safe to run more than once.</item>
+        ///     </list>
+        /// </remarks>
+        /// <returns>The database migration script.</returns>
         public string GetMigrationScript()
         {
             return _schema.Migration;

@@ -78,8 +78,8 @@
             long lastStreamPosition,
             ReadDirection direction,
             bool isEnd, 
-            ReadNextStreamPage readNext = null,
-            StreamMessage[] messages = null)
+            ReadNextStreamPage? readNext = null,
+            StreamMessage[]? messages = null)
         {
             StreamId = streamId;
             Status = status;

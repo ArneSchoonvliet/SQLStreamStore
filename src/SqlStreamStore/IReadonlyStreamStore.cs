@@ -162,10 +162,10 @@
             StreamId streamId,
             int? continueAfterVersion,
             StreamMessageReceived streamMessageReceived,
-            SubscriptionDropped subscriptionDropped = null,
-            HasCaughtUp hasCaughtUp = null,
+            SubscriptionDropped? subscriptionDropped = null,
+            HasCaughtUp? hasCaughtUp = null,
             bool prefetchJsonData = true,
-            string name = null);
+            string? name = null);
 
         /// <summary>
         ///     Subsribes to all stream.
@@ -198,10 +198,10 @@
         IAllStreamSubscription SubscribeToAll(
             long? continueAfterPosition,
             AllStreamMessageReceived streamMessageReceived,
-            AllSubscriptionDropped subscriptionDropped = null,
-            HasCaughtUp hasCaughtUp = null,
+            AllSubscriptionDropped? subscriptionDropped = null,
+            HasCaughtUp? hasCaughtUp = null,
             bool prefetchJsonData = true,
-            string name = null);
+            string? name = null);
 
         /// <summary>
         ///     Reads the head position (the position of the very latest message).
@@ -275,7 +275,7 @@
         /// </returns>
         Task<ListStreamsPage> ListStreams(
             int maxCount = 100,
-            string continuationToken = default,
+            string? continuationToken = default,
             CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -299,9 +299,9 @@
         Task<ListStreamsPage> ListStreams(
             Pattern pattern,
             int maxCount = 100,
-            string continuationToken = default,
+            string? continuationToken = default,
             CancellationToken cancellationToken = default);
 
-        event Action OnDispose;
+        event Action? OnDispose;
     }
 }

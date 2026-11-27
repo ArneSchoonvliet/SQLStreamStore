@@ -44,7 +44,7 @@
                 algorithm.TransformBlock(_namespaceBytes, 0, _namespaceBytes.Length, null, 0);
                 algorithm.TransformFinalBlock(source, 0, source.Length);
 
-                hash = algorithm.Hash;
+                hash = algorithm.Hash!; // Set by TransformFinalBlock.
             }
 
             var newGuid = new byte[16];

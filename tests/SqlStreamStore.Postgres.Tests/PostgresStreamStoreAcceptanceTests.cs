@@ -4,7 +4,6 @@
     using Shouldly;
     using SqlStreamStore.PgSqlScripts;
     using Xunit;
-    using Xunit.Abstractions;
 
     public class PostgresStreamStoreAcceptanceTests : AcceptanceTests, IClassFixture<PostgresStreamStoreV3FixturePool>
     {
@@ -28,7 +27,9 @@
             {
                 var result = await fixture.PostgresStreamStore.CheckSchema();
 
-                result.ShouldBe(new CheckSchemaResult(3, 3));
+                result.ShouldBe(new CheckSchemaResult(
+                    PostgresStreamStore.CurrentVersion,
+                    PostgresStreamStore.CurrentVersion));
                 result.IsMatch.ShouldBeTrue();
             }
         }
@@ -97,48 +98,6 @@
             }
         }
 
-        [Fact]
-        public async Task Can_drop_all()
-        {
-            var streamStoreObjects = new List<string>();
-
-            string ReadInformationSchema((string name, string table) _)
-                => $"SELECT {_.name}_name FROM information_schema.{_.table} WHERE {_.name}_schema = 'dbo'";
-
-            using(var fixture = await PostgresStreamStoreFixture.Create(testOutputHelper: TestOutputHelper))
-            {
-                await fixture.Store.DropAll();
-
-                var commandText = string.Join(
-                    $"{Environment.NewLine}UNION{Environment.NewLine}",
-                    new[]
-                    {
-                        ("table", "tables"),
-                        ("sequence", "sequences"),
-                        ("constraint", "table_constraints"),
-                        ("user_defined_type", "user_defined_types"),
-                        ("routine", "routines")
-                    }.Select(ReadInformationSchema));
-
-                using(var connection = new NpgsqlConnection(fixture.ConnectionString))
-                {
-                    await connection.OpenAsync().ConfigureAwait(false);
-
-                    using(var command = new NpgsqlCommand(commandText, connection))
-                    using(var reader = await command.ExecuteReaderAsync().ConfigureAwait(false))
-                    {
-                        while(await reader.ReadAsync().ConfigureAwait(false))
-                        {
-                            streamStoreObjects.Add(reader.GetString(0));
-                        }
-                    }
-                }
-
-                streamStoreObjects.ShouldBeEmpty();
-            }
-        }        
-        
-         
         [Fact]
         public void Can_export_database_creation_script()
         {

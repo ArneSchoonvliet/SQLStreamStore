@@ -9,7 +9,7 @@
     /// </summary>
     public class WrongExpectedVersionException : Exception
     {
-        public StreamId StreamId { get; }
+        public StreamId? StreamId { get; }
         public int? ExpectedVersion { get; }
 
         /// <summary>
@@ -17,7 +17,7 @@
         /// </summary>
         /// <param name="message"></param>
         /// <param name="inner"></param>
-        public WrongExpectedVersionException(string message, Exception inner = null)
+        public WrongExpectedVersionException(string message, Exception? inner = null)
             : base(message, inner)
         { }
 
@@ -28,7 +28,7 @@
         /// <param name="streamId"></param>
         /// <param name="expectedVersion"></param>
         /// <param name="inner"></param>
-        public WrongExpectedVersionException(string message, StreamId streamId, int expectedVersion, Exception inner = null)
+        public WrongExpectedVersionException(string message, StreamId streamId, int expectedVersion, Exception? inner = null)
             : base(message, inner)
         {
             StreamId = streamId;

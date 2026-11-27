@@ -100,7 +100,7 @@
         /// <param name="handleException"></param>
         /// <returns></returns>
         public static async Task ForEachAsync<T>(
-            this ICollection<T> source, int degreeOfParallelism, Func<T, Task> body, Action<Task> handleException = null)
+            this ICollection<T> source, int degreeOfParallelism, Func<T, Task> body, Action<Task>? handleException = null)
         {
             if (source.Count > 0)
             {

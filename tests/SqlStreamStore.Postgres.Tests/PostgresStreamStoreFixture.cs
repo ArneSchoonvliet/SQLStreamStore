@@ -5,7 +5,9 @@ namespace SqlStreamStore
     using System.Threading.Tasks;
     using Npgsql;
     using SqlStreamStore.Infrastructure;
+    using SqlStreamStore.TestUtils;
     using SqlStreamStore.TestUtils.Postgres;
+    using Xunit;
 
     public class PostgresStreamStoreFixture : IStreamStoreFixture
     {
@@ -42,6 +44,8 @@ namespace SqlStreamStore
 
         public string DatabaseName { get; }
 
+        public string ConnectionString => _connectionString;
+
         public IStreamStore Store => PostgresStreamStore;
 
         public PostgresStreamStore PostgresStreamStore { get; private set; }
@@ -58,7 +62,8 @@ namespace SqlStreamStore
             set => _settings.DisableDeletionTracking = value;
         }
 
-        public async Task Prepare()
+        /// <param name="outputHelper">The output of the test that is about to use this fixture; receives the store's logs.</param>
+        public async Task Prepare(ITestOutputHelper outputHelper)
         {
             _settings = new PostgresStreamStoreSettings(_connectionString, _gapHandlingSettings)
             {
@@ -66,6 +71,7 @@ namespace SqlStreamStore
                 GetUtcNow = () => GetUtcNow(),
                 DisableDeletionTracking = false,
                 ScavengeAsynchronously = false,
+                LoggerFactory = new TestOutputLoggerFactory(outputHelper),
             };
             PostgresStreamStore = new PostgresStreamStore(_settings);
 

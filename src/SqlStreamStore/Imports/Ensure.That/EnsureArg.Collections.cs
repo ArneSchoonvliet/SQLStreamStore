@@ -1,4 +1,5 @@
-﻿#pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+#pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
 
 namespace SqlStreamStore.Imports.Ensure.That
 {

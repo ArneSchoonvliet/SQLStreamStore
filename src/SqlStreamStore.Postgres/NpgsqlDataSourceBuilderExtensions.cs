@@ -6,16 +6,19 @@ namespace SqlStreamStore
     public static class NpgsqlDataSourceBuilderExtensions
     {
         /// <summary>
-        /// Adds the required composite types to make PostgresStreamStore work
+        ///     Adds the required composite types to make PostgresStreamStore work. Call it once per data
+        ///     source; it covers every store schema in the database.
         /// </summary>
-        /// <param name="builder"></param>
-        /// <returns></returns>
+        /// <param name="builder">The data source builder.</param>
+        /// <returns>The same builder, for chaining.</returns>
         public static NpgsqlDataSourceBuilder AddPostgresStreamStoreTypes(this NpgsqlDataSourceBuilder builder)
         {
             if(builder == null)
                 throw new ArgumentNullException(nameof(builder));
             
-            // We can do this as long as we don't have multiple StreamStores over multiple schemas in 1 db
+            // Mapped without a schema on purpose: it then matches the type in any schema. The store names
+            // its own schema on every parameter (see Schema.NewStreamMessageTypeName), which is what lets
+            // several stores in different schemas share one database, and even one data source.
             builder.MapComposite<PostgresNewStreamMessage>(PostgresNewStreamMessage.DataTypeName);
             return builder;
         }

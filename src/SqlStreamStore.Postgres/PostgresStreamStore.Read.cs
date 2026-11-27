@@ -21,7 +21,7 @@
             int count,
             ReadDirection direction,
             bool prefetch,
-            ReadNextStreamPage readNext,
+            ReadNextStreamPage? readNext,
             NpgsqlTransaction transaction,
             CancellationToken cancellationToken)
         {
@@ -162,7 +162,7 @@
 
         private async Task<StreamMessage> ReadStreamMessage(DbDataReader reader, PostgresqlStreamId streamId, bool prefetch)
         {
-            async Task<string> ReadString(int ordinal)
+            async Task<string?> ReadString(int ordinal)
             {
                 if(reader.IsDBNull(ordinal))
                 {
@@ -198,7 +198,7 @@
             {
                 var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
 
-                return result == DBNull.Value ? Position.End : (long)result;
+                return result is long position ? position : Position.End;
             }
         }
 
@@ -210,7 +210,7 @@
             {
                 var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
 
-                return result == DBNull.Value ? Position.End : (long)result;
+                return result is long position ? position : Position.End;
             }
         }
 
@@ -222,7 +222,7 @@
             {
                 var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
 
-                return result == DBNull.Value ? StreamVersion.End : (int)result;
+                return result is int version ? version : StreamVersion.End;
             }
         }
     }

@@ -24,7 +24,7 @@
         /// in the current set, accounting for possible wrap-around.
         /// May be <see langword="null"/> if no active transactions are present.
         /// </summary>
-        public ActiveTransaction MaxTransactionId { get; }
+        public ActiveTransaction? MaxTransactionId { get; }
         
         /// <summary>
         /// Gets a value indicating whether there are no active transactions in this set.
@@ -41,7 +41,7 @@
         /// A list of active transaction IDs (32-bit <c>xid</c> values),
         /// or an empty list if there are no active transactions.
         /// </param>
-        public ActiveTransactions(List<uint> transactions)
+        public ActiveTransactions(List<uint>? transactions)
         {
             if(transactions == null || transactions.Count == 0)
             {

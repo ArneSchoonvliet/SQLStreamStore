@@ -1,76 +1,44 @@
-DROP FUNCTION IF EXISTS __schema__.append_to_stream(
-  CHAR(42),
-  VARCHAR(1000),
-  INT,
-  TIMESTAMP WITH TIME ZONE,
-  __schema__ .new_stream_message []
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.delete_stream(
-  CHAR(42),
-  INT,
-  TIMESTAMP WITH TIME ZONE,
-  CHAR(42),
-  VARCHAR(1000),
-  __schema__ .new_stream_message
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.delete_stream_messages(
-  CHAR(42),
-    UUID [],
-  CHAR(42),
-  VARCHAR(1000),
-  TIMESTAMP WITH TIME ZONE,
-  __schema__ .new_stream_message []
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.enforce_idempotent_append(
-  CHAR(42),
-  INT,
-  BOOLEAN,
-  __schema__ .new_stream_message []
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.list_streams(
-  INT,
-  INT
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.list_streams_starting_with(
-  VARCHAR(1000),
-  INT,
-  INT
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.list_streams_ending_with(
-  VARCHAR(1000),
-  INT,
-  INT
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read(
-  CHAR(42),
-  INT,
-  INT,
-  BOOLEAN,
-  BOOLEAN
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_all(
-  INT,
-  BIGINT,
-  BOOLEAN,
-  BOOLEAN
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_schema_version() CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_head_position() CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_json_data(
-  CHAR(42),
-  INT
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_stream_message_before_created_count(
-  CHAR(42),
-  TIMESTAMP WITH TIME ZONE
-) CASCADE;
-DROP FUNCTION IF EXISTS __schema__.read_stream_version_of_message_id(
-  INT,
-  UUID
-);
-DROP FUNCTION IF EXISTS __schema__.scavenge(
-  CHAR(42)
-) CASCADE;
+/* Functions are looked up by name and dropped whatever their parameters are. A list of signatures
+   goes stale without anybody noticing: DROP ... IF EXISTS just skips a signature that no longer
+   matches. Looking them up also removes overloads left behind by an older version of the schema. */
+DO $F$
+DECLARE
+  _function REGPROCEDURE;
+BEGIN
+  FOR _function IN
+  SELECT pg_proc.oid :: REGPROCEDURE
+  FROM pg_proc
+  WHERE pg_proc.pronamespace = to_regnamespace('__schema__') /* NULL when the schema does not exist */
+        AND pg_proc.prokind = 'f'
+        AND pg_proc.proname IN (
+          'append_to_stream',
+          'delete_stream',
+          'delete_stream_messages',
+          'enforce_idempotent_append',
+          'list_streams',
+          'list_streams_ending_with',
+          'list_streams_starting_with',
+          'read',
+          'read_all',
+          'read_head_position',
+          'read_json_data',
+          'read_schema_version',
+          'read_stream_head_position',
+          'read_stream_head_version',
+          'read_stream_version_of_message_id',
+          'read_transactions',
+          'read_trusted_forward',
+          'read_xmin',
+          'scavenge',
+          'set_stream_metadata',
+          /* No longer created, but an upgraded database can still have them. */
+          'read_any_transactions_in_progress',
+          'read_stream_message_before_created_count')
+  LOOP
+    EXECUTE 'DROP FUNCTION IF EXISTS ' || _function || ' CASCADE';
+  END LOOP;
+END $F$;
+
 DROP TABLE IF EXISTS __schema__.messages CASCADE;
 DROP SEQUENCE IF EXISTS __schema__.messages_seq CASCADE;
 DROP TABLE IF EXISTS __schema__.streams CASCADE;

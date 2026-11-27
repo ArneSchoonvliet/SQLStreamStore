@@ -29,17 +29,32 @@
             {
                 int received = 0;
                 var tcs = new TaskCompletionSource<Unit>();
-                notifier.Subscribe(_ =>
+                notifier.Subscribe(new Observer(() =>
                 {
                     received++;
                     if(received > 5)
                     {
                         tcs.SetResult(Unit.Default);
                     }
-                });
+                }));
 
                 await tcs.Task.WithTimeout();
             }
+        }
+
+        private sealed class Observer : IObserver<Unit>
+        {
+            private readonly Action _onNext;
+
+            public Observer(Action onNext) => _onNext = onNext;
+
+            public void OnNext(Unit value) => _onNext();
+
+            public void OnError(Exception error)
+            { }
+
+            public void OnCompleted()
+            { }
         }
     }
 }

@@ -50,7 +50,7 @@
             bool isEnd,
             ReadDirection direction,
             ReadNextAllPage readNext,
-            StreamMessage[] messages = null)
+            StreamMessage[]? messages = null)
         {
             FromPosition = fromPosition;
             NextPosition = nextPosition;

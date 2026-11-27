@@ -1,4 +1,5 @@
-﻿using System;
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+using System;
 using System.Runtime.ExceptionServices;
 
 namespace SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Tasks

@@ -1,4 +1,5 @@
-﻿namespace SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Tasks
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+namespace SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Tasks
 {
     using System;
     using System.Threading.Tasks;

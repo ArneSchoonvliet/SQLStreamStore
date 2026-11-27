@@ -114,7 +114,7 @@
         {
             do
             {
-                if (_taskQueue.TryDequeue(out Func<Task> function))
+                if (_taskQueue.TryDequeue(out var function))
                 {
                     await function().ConfigureAwait(false);
                 }

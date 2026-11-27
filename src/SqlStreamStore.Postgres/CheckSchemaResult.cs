@@ -16,7 +16,7 @@
 
         public bool Equals(CheckSchemaResult other) 
             => CurrentVersion == other.CurrentVersion && ExpectedVersion == other.ExpectedVersion;
-        public override bool Equals(object obj) 
+        public override bool Equals(object? obj) 
             => obj is CheckSchemaResult other && Equals(other);
         public static bool operator ==(CheckSchemaResult left, CheckSchemaResult right) 
             => left.Equals(right);

@@ -169,7 +169,7 @@
         ///        thrown.
         /// </remarks>
         /// <param name="store">
-        ///     The stream store instance.
+        ///     The stream store, or a writer that is enlisted in a transaction.
         /// </param>
         /// <param name="streamId">
         ///     The Stream Id of the stream to append the messages. Must not start with a '$'.
@@ -186,7 +186,7 @@
         /// </param>
         /// <returns>A task representing the asynchronous operation.</returns>
         public static Task<AppendResult> AppendToStream(
-            this IStreamStore store,
+            this IStreamWriter store,
             string streamId,
             int expectedVersion,
             NewStreamMessage message,

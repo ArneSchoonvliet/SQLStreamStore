@@ -5,6 +5,7 @@
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using SqlStreamStore.Imports.Ensure.That;
     using SqlStreamStore.PgSqlScripts;
     using SqlStreamStore.Streams;
 
@@ -29,46 +30,24 @@
 
                     using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
                     using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
-                    using(var command = BuildFunctionCommand(
-                        _schema.AppendToStream,
-                        transaction,
-                        Parameters.StreamId(streamIdInfo.PostgresqlStreamId),
-                        Parameters.StreamIdOriginal(streamIdInfo.PostgresqlStreamId),
-                        Parameters.MetadataStreamId(streamIdInfo.MetadataPosgresqlStreamId),
-                        Parameters.ExpectedVersion(expectedVersion),
-                        Parameters.CreatedUtc(_settings.GetUtcNow?.Invoke()),
-                        Parameters.NewStreamMessages(messages)))
                     {
                         try
                         {
-                            using(var reader = await command
-                                .ExecuteReaderAsync(cancellationToken)
-                                .ConfigureAwait(false))
-                            {
-                                await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-
-                                result = new AppendResult(reader.GetInt32(0), reader.GetInt64(1));
-                            }
+                            result = await ExecuteAppend(transaction, streamIdInfo, expectedVersion, messages, cancellationToken)
+                                .ConfigureAwait(false);
 
                             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                         }
-                        catch(PostgresException ex) when(ex.IsWrongExpectedVersion())
+                        catch(WrongExpectedVersionException)
                         {
                             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-
-                            throw new WrongExpectedVersionException(
-                                ErrorMessages.AppendFailedWrongExpectedVersion(streamIdInfo.PostgresqlStreamId.IdOriginal, expectedVersion),
-                                streamIdInfo.PostgresqlStreamId.IdOriginal,
-                                expectedVersion,
-                                ex);
+                            throw;
                         }
                     }
 
                     if(_settings.ScavengeAsynchronously)
                     {
-#pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
-                        Task.Run(() => TryScavenge(streamIdInfo, cancellationToken), cancellationToken);
-#pragma warning restore CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
+                        _ = Task.Run(() => TryScavenge(streamIdInfo, cancellationToken), cancellationToken);
                     }
                     else
                     {
@@ -86,6 +65,62 @@
 
             ExceptionDispatchInfo.Capture(exception).Throw();
             return default; // never actually run
+        }
+
+        /// <summary>
+        ///     Deletes messages that exceed the stream's max count. Normally this happens automatically
+        ///     after an append. Call it after committing a transaction in which a writer from
+        ///     <see cref="Enlist"/> appended to a stream that has a max count, when
+        ///     <see cref="PostgresStreamStoreSettings.ScavengeAsynchronously"/> is enabled.
+        /// </summary>
+        /// <param name="streamId">The stream to scavenge.</param>
+        /// <param name="cancellationToken">The cancellation instruction.</param>
+        /// <returns>The number of scavenged messages, or -1 when scavenging failed (the failure is logged).</returns>
+        public Task<int> ScavengeStream(StreamId streamId, CancellationToken cancellationToken = default)
+        {
+            GuardAgainstDisposed();
+            Ensure.That(streamId, nameof(streamId)).IsNotNull();
+
+            return TryScavenge(new StreamIdInfo(streamId), cancellationToken);
+        }
+
+        private async Task<AppendResult> ExecuteAppend(
+            NpgsqlTransaction transaction,
+            StreamIdInfo streamIdInfo,
+            int expectedVersion,
+            NewStreamMessage[] messages,
+            CancellationToken cancellationToken)
+        {
+            using(var command = BuildFunctionCommand(
+                      _schema.AppendToStream,
+                      transaction,
+                      Parameters.StreamId(streamIdInfo.PostgresqlStreamId),
+                      Parameters.StreamIdOriginal(streamIdInfo.PostgresqlStreamId),
+                      Parameters.MetadataStreamId(streamIdInfo.MetadataPosgresqlStreamId),
+                      Parameters.ExpectedVersion(expectedVersion),
+                      Parameters.CreatedUtc(_settings.GetUtcNow?.Invoke()),
+                      Parameters.NewStreamMessages(_schema, messages)))
+            {
+                try
+                {
+                    using(var reader = await command
+                              .ExecuteReaderAsync(cancellationToken)
+                              .ConfigureAwait(false))
+                    {
+                        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+
+                        return new AppendResult(reader.GetInt32(0), reader.GetInt64(1));
+                    }
+                }
+                catch(PostgresException ex) when(ex.IsWrongExpectedVersion())
+                {
+                    throw new WrongExpectedVersionException(
+                        ErrorMessages.AppendFailedWrongExpectedVersion(streamIdInfo.PostgresqlStreamId.IdOriginal, expectedVersion),
+                        streamIdInfo.PostgresqlStreamId.IdOriginal,
+                        expectedVersion,
+                        ex);
+                }
+            }
         }
     }
 }

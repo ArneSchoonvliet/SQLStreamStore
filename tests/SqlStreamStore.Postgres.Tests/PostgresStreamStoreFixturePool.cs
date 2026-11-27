@@ -5,7 +5,6 @@
     using System.Threading.Tasks;
     using SqlStreamStore.TestUtils.Postgres;
     using Xunit;
-    using Xunit.Abstractions;
 
     public class PostgresStreamStoreV3FixturePool : IAsyncLifetime
     {
@@ -40,19 +39,13 @@
                 outputHelper.WriteLine($"Using pooled fixture with db {fixture.DatabaseName}");
             }
 
-            await fixture.Prepare();
+            await fixture.Prepare(outputHelper);
 
             return fixture;
         }
 
-        public Task InitializeAsync()
-        {
-            return Task.CompletedTask;
-        }
+        public ValueTask InitializeAsync() => default;
 
-        public Task DisposeAsync()
-        {
-            return Task.CompletedTask;
-        }
+        public ValueTask DisposeAsync() => default;
     }
 }

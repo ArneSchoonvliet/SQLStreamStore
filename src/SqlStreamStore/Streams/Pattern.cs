@@ -11,9 +11,9 @@ namespace SqlStreamStore.Streams
         public static ArgumentException Unrecognized(string paramName)
             => new ArgumentException("Unrecognized pattern.", paramName);
 
-        public string Value { get; }
+        public string? Value { get; }
 
-        protected Pattern(string value)
+        protected Pattern(string? value)
         {
             Value = value;
         }

@@ -28,12 +28,28 @@
         public string ReadJsonData => $"{_schema}.read_json_data";
         public string ReadSchemaVersion => $"{_schema}.read_schema_version";
 
+        /// <summary>
+        ///     The schema qualified name of this store's <c>new_stream_message</c> composite type. Every
+        ///     schema has its own, so parameters must say which one they mean or Npgsql cannot choose
+        ///     between them when several stores share a database.
+        /// </summary>
+        public string NewStreamMessageTypeName { get; }
+
+        /// <summary>
+        ///     The schema qualified name of an array of <see cref="NewStreamMessageTypeName"/>.
+        /// </summary>
+        public string NewStreamMessageArrayTypeName { get; }
+
         public static string FetchAll(string refcursor) => $@"FETCH ALL IN ""{refcursor}"";";
 
         public Schema(string schema)
         {
             _schema = schema;
             _scripts = new Scripts(schema);
+
+            // PostgreSQL folds unquoted identifiers to lower case; Npgsql looks the name up as is.
+            NewStreamMessageTypeName = $"{schema.ToLowerInvariant()}.{PostgresNewStreamMessage.DataTypeName}";
+            NewStreamMessageArrayTypeName = NewStreamMessageTypeName + "[]";
         }
     }
 }

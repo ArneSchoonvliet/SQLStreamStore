@@ -1,4 +1,5 @@
-﻿namespace SqlStreamStore.Imports.AsyncEx.Nito.Collections.Deque
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+namespace SqlStreamStore.Imports.AsyncEx.Nito.Collections.Deque
 {
     using System;
     using System.Collections;

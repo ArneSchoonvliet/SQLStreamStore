@@ -9,12 +9,19 @@
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
-    using SqlStreamStore.Logging;
+    using Microsoft.Extensions.Logging;
     using SqlStreamStore.PgSqlScripts;
     using SqlStreamStore.Streams;
 
     partial class PostgresStreamStore
     {
+        /// <summary>
+        ///     The gap handling settings, for the code that only runs when they are configured.
+        /// </summary>
+        private GapHandlingSettings GapHandling
+            => _settings.GapHandlingSettings
+               ?? throw new InvalidOperationException("Gap handling is not configured (GapHandlingSettings is null).");
+
         protected override async Task<ReadAllPage> ReadAllForwardsInternal(long fromPositionInclusive, int maxCount, bool prefetch, ReadNextAllPage readNext, CancellationToken cancellationToken)
         {
             var correlation = Guid.NewGuid();
@@ -25,11 +32,11 @@
 
             if(messages.Count == 0)
             {
-                Logger.Debug("'ReadAllForwardsInternal' | No messages found");
+                Logger.LogDebug("'ReadAllForwardsInternal' | No messages found");
                 return new ReadAllPage(fromPositionInclusive, fromPositionInclusive, isEnd, ReadDirection.Forward, readNext, Array.Empty<StreamMessage>());
             }
 
-            Logger.DebugFormat("'ReadAllForwardsInternal' | {amountOfMessages} messages found | Correlation: {correlation}", messages.Count, correlation);
+            Logger.LogDebug("'ReadAllForwardsInternal' | {amountOfMessages} messages found | Correlation: {correlation}", messages.Count, correlation);
             
             // If GapHandlingSettings is null, then 'Gaps' are handled in another layer (the generic base)
             // See ReadAllForwards in the ReadonlyStreamStoreBase class
@@ -45,7 +52,7 @@
             var filteredMessages = FilterExpired(messages, maxAgeDict);
             var nextPosition = filteredMessages[filteredMessages.Count - 1].Position + 1;
 
-            Logger.DebugFormat("'ReadAllForwardsInternal' from '{fromPositionInclusive}' completed | {amountOfMessages} messages found | NextPosition: {nextPosition} | IsEnd: {isEnd} | Correlation: {correlation}", 
+            Logger.LogDebug("'ReadAllForwardsInternal' from '{fromPositionInclusive}' completed | {amountOfMessages} messages found | NextPosition: {nextPosition} | IsEnd: {isEnd} | Correlation: {correlation}", 
                 fromPositionInclusive, messages.Count, nextPosition, isEnd, correlation);
             
             return new ReadAllPage(fromPositionInclusive, nextPosition, isEnd, ReadDirection.Forward, readNext, filteredMessages.ToArray());
@@ -73,12 +80,12 @@
             Guid correlation,
             CancellationToken cancellationToken)
         {
-            Logger.TraceFormat("'HandleGaps' initiated | Correlation: {correlation}", correlation);
+            Logger.LogTrace("'HandleGaps' initiated | Correlation: {correlation}", correlation);
             var firstGap = GetGap(messages, fromPositionInclusive);
 
             if(firstGap == null)
             {
-                Logger.DebugFormat("No gap detected | Correlation: {correlation}", correlation);
+                Logger.LogDebug("No gap detected | Correlation: {correlation}", correlation);
                 LogMessages(correlation, fromPositionInclusive, messages, transactionIdDict);
 
                 return (messages, maxAgeDict, isEnd);
@@ -89,7 +96,7 @@
             // the snapshot horizon, any gaps must be from rollbacks, not pending commits.
             if(await AreGapsPermanent(transactionIdDict, correlation, cancellationToken))
             {
-                Logger.DebugFormat("Gap detected but determined to be permanent | FirstGap: {firstGap} | Correlation: {correlation}", firstGap, correlation);
+                Logger.LogDebug("Gap detected but determined to be permanent | FirstGap: {firstGap} | Correlation: {correlation}", firstGap, correlation);
                 LogMessages(correlation, fromPositionInclusive, messages, transactionIdDict);
 
                 return (messages, maxAgeDict, isEnd);
@@ -97,12 +104,12 @@
 
             // Gaps might be temporary - retrieve active transactions that could fill them
             var transactions = await ReadTransactions(correlation, cancellationToken).ConfigureAwait(false);
-            Logger.InfoFormat("Gap detected going to poll until transactions are completed | FirstGap: {firstGap} | Correlation: {correlation}", firstGap, correlation);
+            Logger.LogInformation("Gap detected going to poll until transactions are completed | FirstGap: {firstGap} | Correlation: {correlation}", firstGap, correlation);
             LogMessages(correlation, fromPositionInclusive, messages, transactionIdDict, transactions);
 
             // Wait for all transactions that could fill the gaps to complete (commit or rollback)
             await PollUntilMessagesAreStable(transactions, correlation, cancellationToken).ConfigureAwait(false);
-            Logger.DebugFormat("Gap polling stopped | Correlation: {correlation}", correlation);
+            Logger.LogDebug("Gap polling stopped | Correlation: {correlation}", correlation);
 
             // Re-read up to the original range to avoid processing new events
             // that arrived during polling. Example: if original read returned positions 
@@ -111,9 +118,9 @@
             var newFirstGap = GetGap(trustedMessages.Messages, fromPositionInclusive);
             
             if(newFirstGap.HasValue)
-                Logger.InfoFormat("Messages are re-read and any remaining gaps should be permanent | FirstGap: {firstGap} | Correlation: {correlation}", newFirstGap, correlation);
+                Logger.LogInformation("Messages are re-read and any remaining gaps should be permanent | FirstGap: {firstGap} | Correlation: {correlation}", newFirstGap, correlation);
             else
-                Logger.DebugFormat("Messages are re-read and no gaps remain | Correlation: {correlation}", correlation);
+                Logger.LogDebug("Messages are re-read and no gaps remain | Correlation: {correlation}", correlation);
             
             LogMessages(correlation, fromPositionInclusive, trustedMessages.Messages);
             return trustedMessages;
@@ -171,12 +178,12 @@
             var xMin = await ReadXmin(correlation, cancellationToken).ConfigureAwait(false);
 
             var maximumTransactionId = transactionIdDict.Max(x => x.Value);
-            var safetyBuffer = _settings.GapHandlingSettings.SafetyGap;
+            var safetyBuffer = GapHandling.SafetyGap;
 
             // If all transactions we've seen have aged out of the snapshot,
             // any remaining gaps must be from rolled-back transactions
             var agedOut = maximumTransactionId + safetyBuffer < xMin;
-            Logger.TraceFormat("'AreGapsPermanent': {agedOut} | MaximumTransactionId: {maximumTransactionId} | XMin: {xMin} | SafetyBuffer: {safetyBuffer} | Correlation: {correlation}", 
+            Logger.LogTrace("'AreGapsPermanent': {agedOut} | MaximumTransactionId: {maximumTransactionId} | XMin: {xMin} | SafetyBuffer: {safetyBuffer} | Correlation: {correlation}", 
                 agedOut, maximumTransactionId, xMin, safetyBuffer, correlation);
             
             return agedOut;
@@ -194,7 +201,7 @@
         private async Task PollUntilMessagesAreStable(ActiveTransactions transactions, Guid correlation, CancellationToken cancellationToken)
         {
             var count = 0;
-            var delayTime = _settings.GapHandlingSettings.InitialPollingDelay;
+            var delayTime = GapHandling.InitialPollingDelay;
             var mode = PollingMode.ActiveTransactions;
             var maximumTransactionId = transactions.MaxTransactionId;
             var sw = Stopwatch.StartNew();
@@ -203,19 +210,19 @@
             {
                 if(delayTime > 0)
                 {
-                    Logger.TraceFormat("Delay 'PollUntilMessagesAreStable' for {delayTime}ms | Correlation: {correlation}", delayTime, correlation);
+                    Logger.LogTrace("Delay 'PollUntilMessagesAreStable' for {delayTime}ms | Correlation: {correlation}", delayTime, correlation);
                     await Task.Delay(delayTime, cancellationToken).ConfigureAwait(false);
                 }
 
-                if(count > 0 && count % _settings.GapHandlingSettings.PollingBackoffIntervalCount == 0)
+                if(count > 0 && count % GapHandling.PollingBackoffIntervalCount == 0)
                 {
-                    delayTime += _settings.GapHandlingSettings.PollingBackoffIncrement;
+                    delayTime += GapHandling.PollingBackoffIncrement;
                 }
                 
                 // Phase 0: Early exit because there are no active transactions
                 if(transactions.NoActiveTransactions)
                 {
-                    Logger.DebugFormat("There are no active transactions, no need to poll all gaps should already be stable | Correlation: {correlation}", correlation);
+                    Logger.LogDebug("There are no active transactions, no need to poll all gaps should already be stable | Correlation: {correlation}", correlation);
                     return;
                 }
 
@@ -225,7 +232,7 @@
                     var activeTransactions = await ReadTransactions(correlation, cancellationToken).ConfigureAwait(false);
                     if(!transactions.SharesTransactionsWith(activeTransactions))
                     {
-                        Logger.DebugFormat(
+                        Logger.LogDebug(
                             "All initial active transactions are completed | Correlation: {correlation} | Total Polling time: {totalTime}ms, InitialTransactions: {initialTransactions}, ActiveTransactions: {activeTransactions}",
                             correlation,
                             sw.ElapsedMilliseconds,
@@ -235,7 +242,7 @@
                     }
                     else
                     {
-                        Logger.TraceFormat(
+                        Logger.LogTrace(
                             "Not all initial active transactions are completed yet, continue polling | Correlation: {correlation} | Total Polling time: {totalTime}ms, InitialTransactions: {initialTransactions}, ActiveTransactions: {activeTransactions}",
                             correlation,
                             sw.ElapsedMilliseconds,
@@ -251,7 +258,7 @@
                     var xMin = await ReadXmin(correlation, cancellationToken).ConfigureAwait(false);
                     if(transactions.IsSnapshotTransactionHigher(xMin))
                     {
-                        Logger.DebugFormat(
+                        Logger.LogDebug(
                             "xMin has passed the maximumTransactionId all gaps should be stable now | Correlation: {correlation} | Total Polling time: {totalTime}ms, xMin: {xMin}, maximumTransactionId: {transactionId}",
                             correlation,
                             sw.ElapsedMilliseconds,
@@ -262,7 +269,7 @@
 
                     // Xmin should normally advance once transactions complete. If it doesn't,
                     // there may be a long-running transaction holding back the snapshot horizon.
-                    Logger.TraceFormat(
+                    Logger.LogTrace(
                         "xMin didn't pass the maximumTransactionId yet, continue polling | Correlation: {correlation} | Total Polling time: {totalTime}ms, xMin: {xMin}, maximumTransactionId: {transactionId}",
                         correlation,
                         sw.ElapsedMilliseconds,
@@ -273,11 +280,11 @@
                 // Safety valve: if we've exceeded the skip time threshold, stop polling to avoid
                 // blocking the subscription indefinitely. This means we may miss an event but prevents
                 // deadlock scenarios from halting all event processing.
-                if(sw.ElapsedMilliseconds >= _settings.GapHandlingSettings.SkipTime)
+                if(sw.ElapsedMilliseconds >= GapHandling.SkipTime)
                 {
-                    Logger.ErrorFormat(
+                    Logger.LogError(
                         "Possible SKIPPED EVENT as we will stop polling until the messages are stable | Polling took too long (>= {skipTime}) | Correlation: {correlation} | Total Polling time: {totalTime}ms | Mode: {mode}",
-                        _settings.GapHandlingSettings.SkipTime,
+                        GapHandling.SkipTime,
                         correlation,
                         sw.ElapsedMilliseconds,
                         mode);
@@ -286,11 +293,11 @@
 
                 // Early warning system: log when polling is taking longer than expected to help
                 // diagnose potential deadlocks, slow transactions
-                if(sw.ElapsedMilliseconds >= _settings.GapHandlingSettings.MinimumWarnTime)
+                if(sw.ElapsedMilliseconds >= GapHandling.MinimumWarnTime)
                 {
-                    Logger.WarnFormat(
+                    Logger.LogWarning(
                         "Possible DEADLOCK! Polling until the messages are stable is taking some time (>= {warnTime}) | Correlation: {correlation} | Total Polling time: {totalTime}ms | Mode {mode}",
-                        _settings.GapHandlingSettings.MinimumWarnTime,
+                        GapHandling.MinimumWarnTime,
                         correlation,
                         sw.ElapsedMilliseconds,
                         mode);
@@ -302,7 +309,7 @@
 
         private async Task<ActiveTransactions> ReadTransactions(Guid correlation, CancellationToken cancellationToken)
         {
-            Logger.TraceFormat("'ReadTransactions' initiated | Correlation: {correlation}", correlation);
+            Logger.LogTrace("'ReadTransactions' initiated | Correlation: {correlation}", correlation);
             
             var transactions = new List<uint>();
 
@@ -325,7 +332,7 @@
 
         private async Task<ulong> ReadXmin(Guid correlation, CancellationToken cancellationToken)
         {
-            Logger.TraceFormat("'ReadXmin' initiated | Correlation: {correlation}", correlation);
+            Logger.LogTrace("'ReadXmin' initiated | Correlation: {correlation}", correlation);
             
             using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
             using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
@@ -344,7 +351,7 @@
                 Guid correlation,
                 CancellationToken cancellationToken)
         {
-            Logger.TraceFormat("'ReadAllForwards' initiated | Correlation: {correlation}", correlation);
+            Logger.LogTrace("'ReadAllForwards' initiated | Correlation: {correlation}", correlation);
 
             var sw = Stopwatch.StartNew();
 
@@ -382,7 +389,7 @@
                         }
                     }
 
-                    Logger.TraceFormat(
+                    Logger.LogTrace(
                         "'ReadAllForwards' query took: {timeTaken}ms | Correlation: {correlation} | fromPositionInclusive: {fromPositionInclusive}, maxCount: {maxCount}, prefetch: {preFetch} | count: {messageCount}, isEnd: {isEnd}",
                         sw.ElapsedMilliseconds,
                         correlation,
@@ -404,7 +411,7 @@
             Guid correlation,
             CancellationToken cancellationToken)
         {
-            Logger.TraceFormat("'ReadTrustedForward' initiated | Correlation: {correlation}", correlation);
+            Logger.LogTrace("'ReadTrustedForward' initiated | Correlation: {correlation}", correlation);
 
             var sw = Stopwatch.StartNew();
 
@@ -436,7 +443,7 @@
                             messages.Add(message);
                     }
 
-                    Logger.TraceFormat(
+                    Logger.LogTrace(
                         "'ReadTrustedForward' query took: {timeTaken}ms | Correlation: {correlation} | fromPositionInclusive: {fromPositionInclusive}, toPositionInclusive: {toPositionInclusive}, prefetch: {preFetch}, isEnd: {isEnd}",
                         sw.ElapsedMilliseconds,
                         correlation,
@@ -522,7 +529,7 @@
             PostgresqlStreamId streamId,
             bool prefetch)
         {
-            async Task<string> ReadString(int ordinal)
+            async Task<string?> ReadString(int ordinal)
             {
                 if(reader.IsDBNull(ordinal))
                 {
@@ -557,10 +564,10 @@
             Guid correlation,
             long fromPositionInclusive,
             ReadOnlyCollection<StreamMessage> messages,
-            ReadOnlyDictionary<long, ulong> transactionIdDict = null,
-            ActiveTransactions activeTransactions = null)
+            ReadOnlyDictionary<long, ulong>? transactionIdDict = null,
+            ActiveTransactions? activeTransactions = null)
         {
-            if(!Logger.IsTraceEnabled()) return;
+            if(!Logger.IsEnabled(LogLevel.Trace)) return;
 
             var messagesLog = messages.Count == 0
                 ? "No messages"
@@ -573,14 +580,14 @@
 
             if(activeTransactions == null)
             {
-                Logger.TraceFormat("Correlation: {0} | HasGap: {1} | Messages: {2}",
+                Logger.LogTrace("Correlation: {correlation} | HasGap: {hasGap} | Messages: {messages}",
                     correlation,
                     GetGap(messages, fromPositionInclusive).HasValue,
                     messagesLog);
             }
             else
             {
-                Logger.TraceFormat("Correlation: {0} | HasGap: {1} | Messages: {2} | ActiveTransactions: {3}",
+                Logger.LogTrace("Correlation: {correlation} | HasGap: {hasGap} | Messages: {messages} | ActiveTransactions: {activeTransactions}",
                     correlation,
                     GetGap(messages, fromPositionInclusive).HasValue,
                     messagesLog,

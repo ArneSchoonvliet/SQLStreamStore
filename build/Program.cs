@@ -17,7 +17,7 @@ namespace build
         private const string Build = "build";
         private const string Clean = "clean";
         private const string TestAll = "test-all";
-        private const string TestInMem = "test-inmem";
+        private const string TestUnit = "test-unit";
         private const string TestPostgres = "test-postgres";
         private const string Pack = "pack";
         private const string Publish = "publish";
@@ -51,7 +51,7 @@ namespace build
 
             Target(Build, () => Run("dotnet", "build --configuration=Release"));
 
-            Target(TestInMem,
+            Target(TestUnit,
                 dependsOn: [Build],
                 () => RunTest("SqlStreamStore.Tests"));
 
@@ -60,7 +60,7 @@ namespace build
                 () => RunTest("SqlStreamStore.Postgres.Tests"));
 
             Target(TestAll,
-                dependsOn: [TestInMem, TestPostgres]);
+                dependsOn: [TestUnit, TestPostgres]);
 
             Target(Pack,
                 dependsOn: [Clean, Build],
@@ -126,9 +126,10 @@ namespace build
             {
                 try
                 {
+                    // Microsoft.Testing.Platform syntax (see "test" in global.json), not VSTest.
                     Run("dotnet",
-                        $"test tests/{project}/{project}.csproj --configuration=Release --no-build --no-restore --verbosity=normal" +
-                        $" --logger \"trx;logfilename=..\\..\\..\\{ArtifactsDir}\\{project}.trx\"");
+                        $"test --project tests/{project}/{project}.csproj --configuration Release --no-build" +
+                        $" --report-xunit-trx --report-xunit-trx-filename {project}.trx --results-directory {ArtifactsDir}");
                 }
                 catch(ExitCodeException) when(ShouldCatch())
                 {

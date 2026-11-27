@@ -29,7 +29,7 @@ namespace SqlStreamStore.Streams
         /// <summary>
         ///     Custom metadata serialized as JSON.
         /// </summary>
-        public readonly string MetadataJson;
+        public readonly string? MetadataJson;
 
         /// <summary>
         ///     Initialized a new instance of <see cref="StreamMetadataResult"/>.
@@ -44,7 +44,7 @@ namespace SqlStreamStore.Streams
             int metadataStreamVersion,
             int? maxAge = null,
             int? maxCount = null,
-            string metadataJson = null)
+            string? metadataJson = null)
         {
             StreamId = streamId;
             MetadataStreamVersion = metadataStreamVersion;

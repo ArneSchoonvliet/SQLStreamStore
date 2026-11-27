@@ -1,5 +1,4 @@
-﻿using EasyConsole;
-using SqlStreamStore.Streams;
+﻿using SqlStreamStore.Streams;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
