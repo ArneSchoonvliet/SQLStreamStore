@@ -55,7 +55,6 @@ namespace SqlStreamStore
             await ExerciseEveryWriteOperation(storeA, storeB);
         }
 
-#if !BASELINE // Enlist is new.
         [Fact]
         public async Task Stores_in_different_schemas_can_write_in_the_same_transaction()
         {
@@ -81,7 +80,6 @@ namespace SqlStreamStore
             (await storeB.ReadStreamForwards("stream-1", StreamVersion.Start, 10)).Messages
                 .Select(m => m.MessageId).ShouldBe(new[] { Id(2), Id(3) });
         }
-#endif
 
         /// <summary>
         ///     Every operation that sends a <c>new_stream_message</c> to the server: append (array),

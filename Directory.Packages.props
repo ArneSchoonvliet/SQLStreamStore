@@ -32,9 +32,4 @@
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.3" />
   </ItemGroup>
-  <!-- A baseline run (see tests/README.md) tests a released package. -->
-  <ItemGroup Condition="'$(Baseline)' != ''">
-    <PackageVersion Include="SqlStreamStore" Version="$(Baseline)" />
-    <PackageVersion Include="SqlStreamStore.Postgres" Version="$(Baseline)" />
-  </ItemGroup>
 </Project>

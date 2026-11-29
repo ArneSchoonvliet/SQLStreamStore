@@ -175,11 +175,7 @@ namespace SqlStreamStore
                 CreateStreamStoreNotifier = _ => notifier
             };
 
-#if BASELINE
-            return new PostgresStreamStore(settings);
-#else
             return new PostgresStreamStore(settings, new TestOutputLoggerFactory(_output));
-#endif
         }
 
         private static NewStreamMessage NewMessage() => new NewStreamMessage(Guid.NewGuid(), "type", "{}");

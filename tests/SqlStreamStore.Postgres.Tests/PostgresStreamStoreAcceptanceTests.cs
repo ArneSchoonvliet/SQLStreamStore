@@ -72,7 +72,6 @@
             }
         }
 
-#if !BASELINE // ScavengeStream is new as a public method.
         [Fact]
         public async Task When_scavenging_fails_then_should_return_negative_one()
         {
@@ -86,6 +85,5 @@
                 result.ShouldBe(-1);
             }
         }
-#endif
     }
 }

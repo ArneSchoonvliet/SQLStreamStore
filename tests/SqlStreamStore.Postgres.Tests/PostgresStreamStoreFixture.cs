@@ -1,7 +1,6 @@
 namespace SqlStreamStore
 {
     using System;
-    using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
@@ -12,13 +11,6 @@ namespace SqlStreamStore
 
     public class PostgresStreamStoreFixture : IStreamStoreFixture
     {
-        /// <summary>
-        ///     When set: the path of a script (with <c>__schema__</c> for the schema name) that creates the
-        ///     database objects, instead of the store under test creating its own. It lets the tests run
-        ///     with a library and database functions of different versions, see tests/README.md.
-        /// </summary>
-        public const string SchemaScriptVariable = "SQLSTREAMSTORE_TEST_SCHEMA_SCRIPT";
-
         private readonly Action _onDispose;
         private readonly string _connectionString;
         private readonly string _schema;
@@ -97,13 +89,9 @@ namespace SqlStreamStore
             _settings.GetUtcNow = () => GetUtcNow();
             _settings.DisableDeletionTracking = false;
             _settings.ScavengeAsynchronously = false;
-#if BASELINE
-            PostgresStreamStore = new PostgresStreamStore(_settings);
-#else
             PostgresStreamStore = new PostgresStreamStore(_settings, new TestOutputLoggerFactory(outputHelper));
-#endif
 
-            await CreateSchema();
+            await PostgresStreamStore.CreateSchemaIfNotExists();
             if (_preparedPreviously)
             {
                 using (var connection = await PostgresStreamStore.OpenConnection(CancellationToken.None))
@@ -137,33 +125,6 @@ namespace SqlStreamStore
             }
 
             _preparedPreviously = true;
-        }
-
-        private async Task CreateSchema()
-        {
-            var scriptPath = Environment.GetEnvironmentVariable(SchemaScriptVariable);
-            if(string.IsNullOrEmpty(scriptPath))
-            {
-                await PostgresStreamStore.CreateSchemaIfNotExists();
-                return;
-            }
-
-            var script = $"CREATE SCHEMA IF NOT EXISTS {_schema};"
-                         + Environment.NewLine
-                         + File.ReadAllText(scriptPath).Replace("__schema__", _schema);
-
-            using(var connection = await PostgresStreamStore.OpenConnection(CancellationToken.None))
-            {
-                using(var transaction = await connection.BeginTransactionAsync())
-                using(var command = new NpgsqlCommand(script, connection, transaction))
-                {
-                    await command.ExecuteNonQueryAsync();
-                    await transaction.CommitAsync();
-                }
-
-                // The script may just have created the store's composite type: make the driver aware of it.
-                await connection.ReloadTypesAsync();
-            }
         }
     }
 }

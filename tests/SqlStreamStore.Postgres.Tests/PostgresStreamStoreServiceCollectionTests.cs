@@ -1,4 +1,3 @@
-#if !BASELINE
 namespace SqlStreamStore
 {
     using System;
@@ -247,4 +246,3 @@ namespace SqlStreamStore
         }
     }
 }
-#endif

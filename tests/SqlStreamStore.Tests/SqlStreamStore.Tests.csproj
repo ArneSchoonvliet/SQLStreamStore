@@ -6,7 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\SqlStreamStore.TestUtils\SqlStreamStore.TestUtils.csproj" />
-    <ProjectReference Include="..\..\src\SqlStreamStore\SqlStreamStore.csproj" Condition="'$(Baseline)' == ''" />
-    <PackageReference Include="SqlStreamStore" Condition="'$(Baseline)' != ''" />
+    <ProjectReference Include="..\..\src\SqlStreamStore\SqlStreamStore.csproj" />
   </ItemGroup>
 </Project>

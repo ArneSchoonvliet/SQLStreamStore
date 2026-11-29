@@ -1,5 +1,3 @@
-// Enlist does not exist in a released package yet, so a baseline run (see tests/README.md) leaves this out.
-#if !BASELINE
 namespace SqlStreamStore
 {
     using System;
@@ -455,4 +453,3 @@ namespace SqlStreamStore
         }
     }
 }
-#endif

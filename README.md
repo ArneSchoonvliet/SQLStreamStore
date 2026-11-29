@@ -62,8 +62,7 @@ var store = new PostgresStreamStore(new PostgresStreamStoreSettings(dataSource),
  - After upgrading the package, `CheckSchema()` tells you whether the database is behind. If it is, run the script
    from `GetMigrationScript()` (in a transaction). It upgrades any database created by package 4.0.1 or later.
  - Coming from package 6.0.0, the order does not matter: the new package works on the database functions of
-   6.0.0, and 6.0.0 works on the new ones. [tests/changes-since-6.0.0.txt](tests/changes-since-6.0.0.txt) lists
-   what behaves differently, and whether it changes with the package or with the script.
+   6.0.0, and 6.0.0 works on the new ones.
  - The package asks for Npgsql 9.0.4 or later, so that your application decides which Npgsql it uses.
  - **Logging: register the store with `AddPostgresStreamStore`.** Up to package 6.0.0 the store found Serilog,
    NLog or log4net by itself. Now it logs through Microsoft.Extensions.Logging, to the `ILoggerFactory` of the
@@ -131,7 +130,6 @@ through [Testcontainers](https://dotnet.testcontainers.org/).
 dotnet run --project build -- test-all        # build, unit tests and Postgres tests
 dotnet run --project build -- test-unit
 dotnet run --project build -- test-postgres
-dotnet run --project build -- test-baseline   # the same tests against the released package, see tests/README.md
 dotnet run --project build -- pack            # packages end up in ./artifacts
 ```
 

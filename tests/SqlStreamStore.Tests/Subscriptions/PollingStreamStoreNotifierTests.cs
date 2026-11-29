@@ -71,12 +71,7 @@
                 return 0;
             }
 
-#if BASELINE
-            // The released package logs with LibLog, which this test cannot see: only the polling is checked.
-            var notifier = new PollingStreamStoreNotifier(ReadHeadPosition, 10);
-#else
             var notifier = new PollingStreamStoreNotifier(ReadHeadPosition, 10, loggerFactory);
-#endif
             await reading.Task.WithTimeout();
 
             notifier.Dispose();

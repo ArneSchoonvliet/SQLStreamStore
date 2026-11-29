@@ -18,9 +18,6 @@ namespace build
         private const string TestAll = "test-all";
         private const string TestUnit = "test-unit";
         private const string TestPostgres = "test-postgres";
-        private const string TestBaseline = "test-baseline";
-        // The released package that "test-baseline" compares the behaviour with, see tests/README.md.
-        private const string BaselineVersion = "6.0.0";
         private const string Pack = "pack";
         private const string Publish = "publish";
         private static readonly List<string> TestProjectsWithFailures = [];
@@ -63,10 +60,6 @@ namespace build
 
             Target(TestAll,
                 dependsOn: [TestUnit, TestPostgres]);
-
-            Target(TestBaseline,
-                dependsOn: [Build],
-                () => Baseline.Check(BaselineVersion, ArtifactsDir));
 
             Target(Pack,
                 dependsOn: [Clean, Build],

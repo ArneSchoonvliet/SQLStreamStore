@@ -10,24 +10,10 @@
   </PropertyGroup>
 
   <!--
-    Baseline run: "-p:Baseline=6.0.0" compiles these tests against that released package instead of the
-    projects in src, to show how the released code behaves under the same tests. See tests/README.md.
-  -->
-  <PropertyGroup Condition="'$(Baseline)' != ''">
-    <DefineConstants>$(DefineConstants);BASELINE</DefineConstants>
-    <!-- Its own output, so that the normal build never ends up with the binaries of the released package. -->
-    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)../artifacts/baseline</ArtifactsPath>
-    <!-- NU1507 wants a source mapping for the extra feed; only the SqlStreamStore packages come from it. -->
-    <NoWarn>$(NoWarn);NU1507</NoWarn>
-    <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);https://f.feedz.io/gritti/sqlstreamstore/nuget/index.json</RestoreAdditionalProjectSources>
-  </PropertyGroup>
-
-  <!--
     The libraries are built against the lowest Npgsql they support (see Directory.Packages.props). The tests
     run them with a newer one, as applications do; "-p:TestNpgsqlVersion=10.0.3" runs them with another.
-    A baseline run uses the version the released package was built against, unless told otherwise.
   -->
-  <PropertyGroup Condition="'$(TestNpgsqlVersion)' == '' and '$(Baseline)' == ''">
+  <PropertyGroup Condition="'$(TestNpgsqlVersion)' == ''">
     <TestNpgsqlVersion>11.0.0</TestNpgsqlVersion>
   </PropertyGroup>
   <PropertyGroup>
@@ -38,6 +24,6 @@
   <ItemGroup>
     <PackageReference Include="Shouldly" />
     <PackageReference Include="xunit.v3" />
-    <PackageReference Include="Npgsql" VersionOverride="$(TestNpgsqlVersion)" Condition="'$(TestNpgsqlVersion)' != ''" />
+    <PackageReference Include="Npgsql" VersionOverride="$(TestNpgsqlVersion)" />
   </ItemGroup>
 </Project>
