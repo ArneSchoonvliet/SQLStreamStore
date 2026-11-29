@@ -5,7 +5,6 @@ namespace LoadTests
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
-    using EasyConsole;
     using SqlStreamStore.Streams;
 
     public class StreamSubscription : LoadTest

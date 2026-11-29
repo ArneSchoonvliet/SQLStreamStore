@@ -4,7 +4,6 @@
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
-    using EasyConsole;
     using SqlStreamStore.Streams;
 
     public class ReadAllBackwards : LoadTest
@@ -23,7 +22,7 @@
                     .Append(streamStore, ct);
 
                 int readPageSize = Input.ReadInt("Read page size: ", 1, 10000);
-                var prefetch = await Input.ReadEnum<YesNo>("Prefetch: ", ct);
+                var prefetch = Input.ReadEnum<YesNo>("Prefetch: ");
 
                 var stopwatch = Stopwatch.StartNew();
                 int count = 0;

@@ -8,7 +8,7 @@ namespace SqlStreamStore.Streams
         /// <summary>
         /// The Stream Id.
         /// </summary>
-        public string StreamId;
+        public string StreamId = null!;
 
         /// <summary>
         /// The max age of messages retained in the stream.
@@ -23,6 +23,6 @@ namespace SqlStreamStore.Streams
         /// <summary>
         /// Custom Json 
         /// </summary>
-        public string MetaJson;
+        public string? MetaJson;
     }
 }

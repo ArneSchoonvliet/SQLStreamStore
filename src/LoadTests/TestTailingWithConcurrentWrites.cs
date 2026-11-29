@@ -6,7 +6,6 @@
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
-    using EasyConsole;
     using Npgsql;
     using SqlStreamStore;
     using SqlStreamStore.Infrastructure;
@@ -18,7 +17,7 @@
     {
         private static readonly object s_lock = new();
         private static readonly List<long> s_db = new();
-        private static IAllStreamSubscription s_subscription;
+        private static IAllStreamSubscription? s_subscription;
 
         public override async Task Run(CancellationToken ct)
         {
@@ -94,7 +93,7 @@
                     await Task.Delay(500, ct);
                 }
 
-                s_subscription.Dispose();
+                s_subscription?.Dispose();
                 Output.WriteLine("Stopped subscribing");
 
                 lock(s_lock)
@@ -135,7 +134,7 @@
                     if(reason is SubscriptionDroppedReason.Disposed)
                         return;
                     
-                    Output.WriteLine("Subscriber crashed! Exception {exception}", exception);
+                    Output.WriteLine($"Subscriber crashed! Exception {exception}");
                     Environment.Exit(1);
                 });
             
@@ -168,7 +167,7 @@
                           Parameters.MetadataStreamId(streamIdInfo.MetadataPosgresqlStreamId),
                           Parameters.ExpectedVersion(expectedVersion),
                           Parameters.CreatedUtc(SystemClock.GetUtcNow.Invoke()),
-                          Parameters.NewStreamMessages(newMessages)))
+                          Parameters.NewStreamMessages(schema, newMessages)))
                 {
                     try
                     {

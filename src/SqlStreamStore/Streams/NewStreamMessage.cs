@@ -39,7 +39,7 @@
         /// </param>
         /// <param name="jsonData">The message data serialized as JSON.</param>
         /// <param name="jsonMetadata"> Metadata serialzied as JSON.</param>
-        public NewStreamMessage(Guid messageId, string type, string jsonData, string jsonMetadata = null)
+        public NewStreamMessage(Guid messageId, string type, string jsonData, string? jsonMetadata = null)
         {
             Ensure.That(messageId, "MessageId").IsNotEmpty();
             Ensure.That(type, "type").IsNotNullOrEmpty();

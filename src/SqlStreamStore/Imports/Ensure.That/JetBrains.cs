@@ -1,4 +1,5 @@
-﻿using System;
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+using System;
 
 #pragma warning disable 1591
 // ReSharper disable UnusedMember.Global

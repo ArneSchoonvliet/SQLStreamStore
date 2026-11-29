@@ -8,7 +8,7 @@
     using Serilog;
 
     [Command(
-        Name = "sqlstreamstore-schema-creation-script", 
+        Name = "sqlstreamstore-schema-creation-script",
         FullName = "SqlStreamStore Schema Creation Script Tool",
         Description = "A tool to generate the SQL Stream Store schema creation script of the various SQL based implementations."
     )]
@@ -17,10 +17,10 @@
     {
         [Argument(0, "sqldialect", "The SQL dialect to generate the schema creation script for: postgres")]
         [McMaster.Extensions.CommandLineUtils.AllowedValues("postgres", IgnoreCase = true)]
-        public string SQLDialect { get; set; }
-        
+        public string? SQLDialect { get; set; }
+
         [Option("-s|--schema <SCHEMA>", "The optional database schema name (only applies to postgres)", CommandOptionType.SingleValue)]
-        public string Schema { get; set; }
+        public string? Schema { get; set; }
 
         [Option("-cs|--create-schema",
             "Indicates if the schema should be created as part of generation (only applies to postgres - defaults to false)",
@@ -29,13 +29,13 @@
 
         [Required]
         [Option("-o|--output <PATH>", "The file path to write the schema creation script to", CommandOptionType.SingleValue)]
-        public string Output { get; set; }
+        public string? Output { get; set; }
 
         private string Version { get; } = typeof(IStreamStore)
             .Assembly
             .GetName()
             .Version
-            .ToString();
+            ?.ToString() ?? "unknown";
 
         private int OnExecute(CommandLineApplication app)
         {
@@ -45,7 +45,7 @@
                 return 0;
             }
 
-            var exitCode = 0; 
+            var exitCode = 0;
             switch(SQLDialect.ToLowerInvariant())
             {
                 case "postgres":
@@ -55,22 +55,32 @@
                     }.ConnectionString);
                     if(!string.IsNullOrEmpty(Schema))
                     {
-                        postgresSettings.Schema = Schema;
+                        try
+                        {
+                            postgresSettings.Schema = Schema;
+                        }
+                        catch(ArgumentException ex)
+                        {
+                            Log.Error("{Message}", ex.Message);
+                            return 1;
+                        }
+                    }
+
+                    string script;
+                    using(var store = new PostgresStreamStore(postgresSettings))
+                    {
+                        script = store.GetSchemaCreationScript();
                     }
 
                     if(CreateSchema)
                     {
-                        var script = string.Join(
+                        script = string.Join(
                             Environment.NewLine,
-                            $"CREATE SCHEMA IF NOT EXISTS {Schema};",
-                            new PostgresStreamStore(postgresSettings).GetSchemaCreationScript()
-                        );
-                        File.WriteAllText(Output, script);
+                            $"CREATE SCHEMA IF NOT EXISTS {postgresSettings.Schema};",
+                            script);
                     }
-                    else
-                    {
-                        File.WriteAllText(Output, new PostgresStreamStore(postgresSettings).GetSchemaCreationScript());                        
-                    }
+
+                    File.WriteAllText(Output, script);
                     break;
                 default:
                     Log.Error("The SQL dialect was not recognized: {SQLDialect}", SQLDialect);

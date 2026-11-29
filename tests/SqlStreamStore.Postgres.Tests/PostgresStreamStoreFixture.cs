@@ -5,27 +5,27 @@ namespace SqlStreamStore
     using System.Threading.Tasks;
     using Npgsql;
     using SqlStreamStore.Infrastructure;
+    using SqlStreamStore.TestUtils;
     using SqlStreamStore.TestUtils.Postgres;
+    using Xunit;
 
     public class PostgresStreamStoreFixture : IStreamStoreFixture
     {
         private readonly Action _onDispose;
         private readonly string _connectionString;
-        private readonly GapHandlingSettings _gapHandlingSettings;
         private readonly string _schema;
         private bool _preparedPreviously;
 
         private PostgresStreamStoreSettings _settings;
+        private NpgsqlDataSource _ownDataSource;
 
         public PostgresStreamStoreFixture(
             string schema,
             PostgresContainer dockerInstance,
             string databaseName,
-            Action onDispose,
-            GapHandlingSettings gapHandlingSettings)
+            Action onDispose)
         {
             _onDispose = onDispose;
-            _gapHandlingSettings = gapHandlingSettings;
             _schema = schema;
             _connectionString = dockerInstance.ConnectionString;
 
@@ -37,10 +37,14 @@ namespace SqlStreamStore
         {
             Store.Dispose();
             PostgresStreamStore = null;
+            _ownDataSource?.Dispose();
+            _ownDataSource = null;
             _onDispose();
         }
 
         public string DatabaseName { get; }
+
+        public string ConnectionString => _connectionString;
 
         public IStreamStore Store => PostgresStreamStore;
 
@@ -58,16 +62,34 @@ namespace SqlStreamStore
             set => _settings.DisableDeletionTracking = value;
         }
 
-        public async Task Prepare()
+        /// <param name="outputHelper">The output of the test that is about to use this fixture; receives the store's logs.</param>
+        /// <param name="gapHandlingSettings">How the store handles gaps when reading all; <c>null</c> for the default.</param>
+        /// <param name="ownDataSource">
+        ///     Whether the store gets a data source that the caller built, as applications do, instead of a
+        ///     connection string.
+        /// </param>
+        public async Task Prepare(
+            ITestOutputHelper outputHelper,
+            GapHandlingSettings gapHandlingSettings = null,
+            bool ownDataSource = false)
         {
-            _settings = new PostgresStreamStoreSettings(_connectionString, _gapHandlingSettings)
+            if(ownDataSource)
             {
-                Schema = _schema,
-                GetUtcNow = () => GetUtcNow(),
-                DisableDeletionTracking = false,
-                ScavengeAsynchronously = false,
-            };
-            PostgresStreamStore = new PostgresStreamStore(_settings);
+                _ownDataSource = new NpgsqlDataSourceBuilder(_connectionString)
+                    .AddPostgresStreamStoreTypes()
+                    .Build();
+                _settings = new PostgresStreamStoreSettings(_ownDataSource, gapHandlingSettings);
+            }
+            else
+            {
+                _settings = new PostgresStreamStoreSettings(_connectionString, gapHandlingSettings);
+            }
+
+            _settings.Schema = _schema;
+            _settings.GetUtcNow = () => GetUtcNow();
+            _settings.DisableDeletionTracking = false;
+            _settings.ScavengeAsynchronously = false;
+            PostgresStreamStore = new PostgresStreamStore(_settings, new TestOutputLoggerFactory(outputHelper));
 
             await PostgresStreamStore.CreateSchemaIfNotExists();
             if (_preparedPreviously)

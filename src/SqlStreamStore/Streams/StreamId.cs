@@ -1,6 +1,7 @@
 ﻿namespace SqlStreamStore.Streams
 {
     using System;
+    using System.Diagnostics.CodeAnalysis;
     using SqlStreamStore.Imports.Ensure.That;
     using SqlStreamStore.Infrastructure;
 
@@ -46,7 +47,8 @@
         /// <returns>
         ///     The result of the conversion.
         /// </returns>
-        public static implicit operator string(StreamId streamId) => streamId?.Value;
+        [return: NotNullIfNotNull(nameof(streamId))]
+        public static implicit operator string?(StreamId? streamId) => streamId?.Value;
 
         /// <summary>
         ///     Performs an implicit conversion from <see cref="System.String"/> to <see cref="StreamId"/>.
@@ -58,18 +60,18 @@
         public static implicit operator StreamId(string value) => new StreamId(value);
 
         /// <inheritdoc />
-        public bool Equals(StreamId other) =>
+        public bool Equals(StreamId? other) =>
             !ReferenceEquals(null, other) && (ReferenceEquals(this, other) || string.Equals(Value, other.Value));
 
         /// <inheritdoc />
-        public override bool Equals(object obj) =>
+        public override bool Equals(object? obj) =>
             !ReferenceEquals(null, obj) && (ReferenceEquals(this, obj) || obj is StreamId && Equals((StreamId)obj));
 
         /// <inheritdoc />
         public override int GetHashCode() => Value.GetHashCode();
 
-        public static bool operator ==(StreamId left, StreamId right) => Equals(left, right);
+        public static bool operator ==(StreamId? left, StreamId? right) => Equals(left, right);
 
-        public static bool operator !=(StreamId left, StreamId right) => !Equals(left, right);
+        public static bool operator !=(StreamId? left, StreamId? right) => !Equals(left, right);
     }
 }

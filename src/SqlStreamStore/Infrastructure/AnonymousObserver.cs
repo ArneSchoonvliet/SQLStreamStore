@@ -9,9 +9,9 @@ namespace SqlStreamStore.Infrastructure
         private readonly Action _onCompleted;
 
         public AnonymousObserver(
-            Action<T> onNext = null,
-            Action<Exception> onError = null,
-            Action onCompleted = null)
+            Action<T>? onNext = null,
+            Action<Exception>? onError = null,
+            Action? onCompleted = null)
         {
             _onNext = onNext ?? (_ => {});
             _onError = onError ?? (_ => {});

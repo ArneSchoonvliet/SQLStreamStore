@@ -4,9 +4,8 @@ namespace SqlStreamStore.Infrastructure
     using System.Threading;
     using System.Threading.Tasks;
     using SqlStreamStore.Streams;
-    using SqlStreamStore;
     using SqlStreamStore.Imports.Ensure.That;
-    using SqlStreamStore.Logging;
+    using Microsoft.Extensions.Logging;
 
     /// <summary>
     ///     Represents a base implementation of a stream store. It's primary purpose is to handle 
@@ -22,25 +21,28 @@ namespace SqlStreamStore.Infrastructure
         /// <param name="metadataMaxAgeCacheExpiry"></param>
         /// <param name="metadataMaxAgeCacheMaxSize"></param>
         /// <param name="getUtcNow"></param>
-        /// <param name="logName"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
         /// <param name="gapHandlingSettings"></param>
         protected StreamStoreBase(
             TimeSpan metadataMaxAgeCacheExpiry,
             int metadataMaxAgeCacheMaxSize,
-            GetUtcNow getUtcNow,
-            string logName,
-            GapHandlingSettings gapHandlingSettings = null)
-            : base(metadataMaxAgeCacheExpiry, metadataMaxAgeCacheMaxSize, getUtcNow, logName, gapHandlingSettings)
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
+            : base(metadataMaxAgeCacheExpiry, metadataMaxAgeCacheMaxSize, getUtcNow, loggerFactory, gapHandlingSettings)
         { }
 
         /// <summary>
         ///     Initialized an new instance of a <see cref="StreamStoreBase"/>
         /// </summary>
         /// <param name="getUtcNow"></param>
-        /// <param name="logName"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
         /// <param name="gapHandlingSettings"></param>
-        protected StreamStoreBase(GetUtcNow getUtcNow, string logName, GapHandlingSettings gapHandlingSettings = null)
-            : base(getUtcNow, logName, gapHandlingSettings)
+        protected StreamStoreBase(
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
+            : base(getUtcNow, loggerFactory, gapHandlingSettings)
         { }
 
         /// <inheritdoc />
@@ -50,10 +52,9 @@ namespace SqlStreamStore.Infrastructure
             NewStreamMessage[] messages,
             CancellationToken cancellationToken = default)
         {
-            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
-            Ensure.That(messages, nameof(messages)).IsNotNull();
+            GuardAppendToStream(streamId, messages);
 
-            Logger.Debug(
+            Logger.LogDebug(
                 "AppendToStream {streamId} with expected version {expectedVersion} and {messageCount} messages.",
                 streamId,
                 expectedVersion,
@@ -83,9 +84,9 @@ namespace SqlStreamStore.Infrastructure
             int expectedVersion = ExpectedVersion.Any,
             CancellationToken cancellationToken = default)
         {
-            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
+            GuardDeleteStream(streamId);
 
-            Logger.Debug("DeleteStream {streamId} with expected version {expectedVersion}.",
+            Logger.LogDebug("DeleteStream {streamId} with expected version {expectedVersion}.",
                 streamId,
                 expectedVersion);
 
@@ -98,9 +99,9 @@ namespace SqlStreamStore.Infrastructure
             Guid messageId,
             CancellationToken cancellationToken = default)
         {
-            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
+            GuardDeleteMessage(streamId);
 
-            Logger.DebugFormat("DeleteMessage {streamId} with messageId {messageId}", streamId, messageId);
+            Logger.LogDebug("DeleteMessage {streamId} with messageId {messageId}", streamId, messageId);
 
             return DeleteEventInternal(streamId, messageId, cancellationToken);
         }
@@ -111,19 +112,12 @@ namespace SqlStreamStore.Infrastructure
             int expectedStreamMetadataVersion = ExpectedVersion.Any,
             int? maxAge = null,
             int? maxCount = null,
-            string metadataJson = null,
+            string? metadataJson = null,
             CancellationToken cancellationToken = default)
         {
-            if(streamId == null) throw new ArgumentNullException(nameof(streamId));
-            if(streamId.Value.StartsWith("$") && streamId.Value != Deleted.DeletedStreamId)
-            {
-                throw new ArgumentException("Must not start with '$'", nameof(streamId));
-            }
+            GuardSetStreamMetadata(streamId, expectedStreamMetadataVersion);
 
-            Ensure.That(expectedStreamMetadataVersion, nameof(expectedStreamMetadataVersion))
-                .IsGte(ExpectedVersion.NoStream);
-
-            Logger.Debug(
+            Logger.LogDebug(
                 "SetStreamMetadata {streamId} with expected metadata version {expectedStreamMetadataVersion}, max age {maxAge} and max count {maxCount}.",
                 streamId,
                 expectedStreamMetadataVersion,
@@ -137,6 +131,50 @@ namespace SqlStreamStore.Infrastructure
                 maxCount,
                 metadataJson,
                 cancellationToken);
+        }
+
+        /// <summary>
+        ///     Validates the arguments of <see cref="AppendToStream"/>. Shared with writers that enlist in a
+        ///     transaction owned by the caller, so both paths reject the same input.
+        /// </summary>
+        protected static void GuardAppendToStream(StreamId streamId, NewStreamMessage[] messages)
+        {
+            Ensure.That(streamId, nameof(streamId)).IsNotNull();
+            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
+            Ensure.That(messages, nameof(messages)).IsNotNull();
+        }
+
+        /// <summary>
+        ///     Validates the arguments of <see cref="DeleteStream"/>.
+        /// </summary>
+        protected static void GuardDeleteStream(StreamId streamId)
+        {
+            Ensure.That(streamId, nameof(streamId)).IsNotNull();
+            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
+        }
+
+        /// <summary>
+        ///     Validates the arguments of <see cref="DeleteMessage"/>.
+        /// </summary>
+        protected static void GuardDeleteMessage(StreamId streamId)
+        {
+            Ensure.That(streamId, nameof(streamId)).IsNotNull();
+            Ensure.That(streamId.Value, nameof(streamId)).DoesNotStartWith("$");
+        }
+
+        /// <summary>
+        ///     Validates the arguments of <see cref="SetStreamMetadata"/>.
+        /// </summary>
+        protected static void GuardSetStreamMetadata(StreamId streamId, int expectedStreamMetadataVersion)
+        {
+            if(streamId == null) throw new ArgumentNullException(nameof(streamId));
+            if(streamId.Value.StartsWith("$") && streamId.Value != Deleted.DeletedStreamId)
+            {
+                throw new ArgumentException("Must not start with '$'", nameof(streamId));
+            }
+
+            Ensure.That(expectedStreamMetadataVersion, nameof(expectedStreamMetadataVersion))
+                .IsGte(ExpectedVersion.NoStream);
         }
 
         /// <summary>
@@ -172,7 +210,7 @@ namespace SqlStreamStore.Infrastructure
             int expectedStreamMetadataVersion,
             int? maxAge,
             int? maxCount,
-            string metadataJson,
+            string? metadataJson,
             CancellationToken cancellationToken);
 
         protected override void Dispose(bool disposing)

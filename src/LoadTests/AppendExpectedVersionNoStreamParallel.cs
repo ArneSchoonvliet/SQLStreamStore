@@ -6,7 +6,6 @@
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
-    using EasyConsole;
     using Serilog;
     using SqlStreamStore;
     using SqlStreamStore.Streams;
@@ -52,7 +51,7 @@
             //    10000000);
 
             int messageJsonDataSize = 1024;
-            //int messageJsonDataSize = Input.ReadInt("Size of Json (bytes): ", 1, 10 * 1024 * 1024);
+            //int messageJsonDataSize = Input.ReadInt("Size of Json (kb): ", 1, 1024);
 
             int numberOfMessagesPerAmend = 2;
             //int numberOfMessagesPerAmend = Input.ReadInt("Number of messages per append: ", 1, 1000);

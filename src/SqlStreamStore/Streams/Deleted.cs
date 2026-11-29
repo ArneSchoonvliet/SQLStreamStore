@@ -58,7 +58,7 @@
             /// <summary>
             ///     The stream id the deleted of the deleted stream. 
             /// </summary>
-            public string StreamId;
+            public string StreamId = null!;
         }
 
         /// <summary>
@@ -69,7 +69,7 @@
             /// <summary>
             ///     The stream id the deleted message belonged to. 
             /// </summary>
-            public string StreamId;
+            public string StreamId = null!;
 
             /// <summary>
             ///     The message id of the deleted message.

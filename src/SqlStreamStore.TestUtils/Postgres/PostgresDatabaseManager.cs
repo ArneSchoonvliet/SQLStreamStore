@@ -10,7 +10,8 @@ namespace SqlStreamStore.TestUtils.Postgres
 
         protected NpgsqlConnectionStringBuilder ConnectionStringBuilder { get; }
         public string ConnectionString => ConnectionStringBuilder.ConnectionString;
-        protected string DatabaseName => ConnectionStringBuilder.Database;
+        protected string DatabaseName => ConnectionStringBuilder.Database
+            ?? throw new System.InvalidOperationException("The connection string does not name a database.");
         protected string DefaultConnectionString => new NpgsqlConnectionStringBuilder(ConnectionString)
         {
             Database = "postgres"

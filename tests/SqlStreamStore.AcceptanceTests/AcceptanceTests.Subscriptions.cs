@@ -336,7 +336,7 @@
             }
         }
 
-        [Fact(Skip = "Hanging on CI. DH to investigate"), Trait("Category", "Subscriptions")]
+        [Fact, Trait("Category", "Subscriptions")]
         public async Task Can_have_multiple_subscriptions_to_all()
         {
             string streamId1 = "stream-1";
@@ -369,7 +369,7 @@
             }
         }
 
-        [Fact(Skip="Hanging on CI. DH to investigate"), Trait("Category", "Subscriptions")]
+        [Fact, Trait("Category", "Subscriptions")]
         public async Task Can_have_multiple_subscriptions_to_stream()
         {
             string streamId1 = "stream-1";
@@ -574,7 +574,7 @@
             }
         }
 
-        [Fact(Skip = "Race condition in CI. To investigate DH"), Trait("Category", "Subscriptions")]
+        [Fact, Trait("Category", "Subscriptions")]
         public async Task When_all_stream_subscription_disposed_then_should_drop_subscription_with_reason_Disposed()
         {
             var tcs = new TaskCompletionSource<SubscriptionDroppedReason>();
@@ -798,7 +798,7 @@
             droppedReason.ShouldBe(SubscriptionDroppedReason.Disposed);
         }
 
-        [Fact(Skip="Race condition. Disabling to get green CI. To be addressed. DH"), Trait("Category", "Subscriptions")]
+        [Fact, Trait("Category", "Subscriptions")]
         public async Task When_dispose_store_then_should_dispose_all_stream_subscriptions()
         {
             var subscriptionDropped = new TaskCompletionSource<SubscriptionDroppedReason>();
@@ -881,6 +881,196 @@
                 hasCaughtUp = await tcs.Task.WithTimeout(5000);
             }
             hasCaughtUp.ShouldBeTrue();
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task Given_streamstore_with_one_message_can_subscribe_to_all_stream_from_end()
+        {
+            // The head position is 0 here, which is not the same as an empty store.
+            string streamId1 = "stream-1";
+            await AppendMessages(Store, streamId1, 1);
+
+            var receiveMessages = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            List<StreamMessage> receivedMessages = new List<StreamMessage>();
+            using(var subscription = Store.SubscribeToAll(
+                Position.End,
+                (_, message, __) =>
+                {
+                    receivedMessages.Add(message);
+                    if(message.StreamId == streamId1 && message.StreamVersion == 1)
+                    {
+                        receiveMessages.TrySetResult(0);
+                    }
+                    return Task.CompletedTask;
+                }))
+            {
+                await subscription.Started;
+
+                await AppendMessages(Store, streamId1, 1);
+
+                await receiveMessages.Task.WithTimeout();
+
+                receivedMessages.Select(message => message.StreamVersion).ShouldBe(new[] { 1 });
+            }
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_subscribe_to_a_stream_from_end_then_last_version_should_be_the_head_version()
+        {
+            // Continuing after LastVersion in a new subscription must not skip the next message.
+            string streamId = "stream-1";
+            await AppendMessages(Store, streamId, 3);
+
+            using(var subscription = Store.SubscribeToStream(
+                streamId,
+                StreamVersion.End,
+                (_, __, ___) => Task.CompletedTask))
+            {
+                await subscription.Started.WithTimeout();
+
+                subscription.LastVersion.ShouldBe(2);
+            }
+        }
+
+        // Applications block in the subscriptionDropped callback: they wait a while and then subscribe again.
+        // The next three tests pin what that relies on.
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_all_stream_subscription_is_disposed_then_dispose_should_not_wait_for_the_dropped_callback()
+        {
+            using(var callbackMayReturn = new ManualResetEventSlim())
+            {
+                var dropped = new TaskCompletionSource<SubscriptionDroppedReason>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var subscription = Store.SubscribeToAll(
+                    Position.None,
+                    (_, __, ___) => Task.CompletedTask,
+                    (_, reason, __) =>
+                    {
+                        dropped.TrySetResult(reason);
+                        callbackMayReturn.Wait(TimeSpan.FromSeconds(30));
+                    });
+                await subscription.Started.WithTimeout();
+
+                try
+                {
+                    var dispose = Task.Run(() => subscription.Dispose());
+
+                    (await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(5))))
+                        .ShouldBe(dispose, "Dispose waited for the subscriptionDropped callback.");
+                    (await dropped.Task.WithTimeout()).ShouldBe(SubscriptionDroppedReason.Disposed);
+                }
+                finally
+                {
+                    callbackMayReturn.Set();
+                }
+            }
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_store_is_disposed_then_dispose_should_not_wait_for_the_dropped_callback_of_an_all_stream_subscription()
+        {
+            using(var callbackMayReturn = new ManualResetEventSlim())
+            {
+                var dropped = new TaskCompletionSource<SubscriptionDroppedReason>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var subscription = Store.SubscribeToAll(
+                    Position.None,
+                    (_, __, ___) => Task.CompletedTask,
+                    (_, reason, __) =>
+                    {
+                        dropped.TrySetResult(reason);
+                        callbackMayReturn.Wait(TimeSpan.FromSeconds(30));
+                    });
+                await subscription.Started.WithTimeout();
+
+                try
+                {
+                    var dispose = Task.Run(() => Store.Dispose());
+
+                    (await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(5))))
+                        .ShouldBe(dispose, "Disposing the store waited for the subscriptionDropped callback.");
+                    (await dropped.Task.WithTimeout()).ShouldBe(SubscriptionDroppedReason.Disposed);
+                }
+                finally
+                {
+                    callbackMayReturn.Set();
+                }
+            }
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_the_dropped_callback_disposes_the_all_stream_subscription_and_subscribes_again_then_should_continue_after_the_last_handled_position()
+        {
+            await AppendMessages(Store, "stream-1", 4);
+            var positions = (await Store.ReadAllForwards(Position.Start, 10)).Messages
+                .Select(message => message.Position)
+                .ToArray();
+            positions.Length.ShouldBe(4);
+
+            var droppedReasons = new List<SubscriptionDroppedReason>();
+            var handled = new List<long>();
+            var handledAll = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            long? lastHandledPosition = null;
+            var failed = false;
+            var stopped = false;
+            IAllStreamSubscription current = null;
+
+            Task MessageReceived(IAllStreamSubscription _, StreamMessage message, CancellationToken __)
+            {
+                if(message.Position == positions[2] && !failed)
+                {
+                    failed = true;
+                    throw new InvalidOperationException("The handler failed.");
+                }
+
+                lock(handled)
+                {
+                    handled.Add(message.Position);
+                }
+                lastHandledPosition = message.Position;
+                if(message.Position == positions[3])
+                {
+                    handledAll.TrySetResult(true);
+                }
+                return Task.CompletedTask;
+            }
+
+            void SubscriptionDropped(IAllStreamSubscription subscription, SubscriptionDroppedReason reason, Exception _)
+            {
+                if(stopped)
+                {
+                    return;
+                }
+                lock(droppedReasons)
+                {
+                    droppedReasons.Add(reason);
+                }
+                subscription.Dispose();
+                current = Store.SubscribeToAll(lastHandledPosition, MessageReceived, SubscriptionDropped);
+            }
+
+            current = Store.SubscribeToAll(lastHandledPosition, MessageReceived, SubscriptionDropped);
+            try
+            {
+                await handledAll.Task.WithTimeout();
+                // Time for a second notification, if there were to be one.
+                await Task.Delay(500);
+
+                lock(handled)
+                {
+                    handled.ShouldBe(positions);
+                }
+                lock(droppedReasons)
+                {
+                    droppedReasons.ShouldBe(new[] { SubscriptionDroppedReason.SubscriberError });
+                }
+            }
+            finally
+            {
+                stopped = true;
+                current?.Dispose();
+            }
         }
 
         private static async Task AppendMessages(

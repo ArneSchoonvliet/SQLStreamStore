@@ -1,4 +1,5 @@
-﻿namespace SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Coordination
+﻿#nullable disable // Vendored third-party source: kept as published, not annotated.
+namespace SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Coordination
 {
     using System.Threading;
 

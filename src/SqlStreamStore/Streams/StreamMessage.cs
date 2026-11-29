@@ -12,11 +12,11 @@
         public readonly long Position;
         public readonly DateTime CreatedUtc;
         public readonly Guid MessageId;
-        public readonly string JsonMetadata;
+        public readonly string? JsonMetadata;
         public readonly int StreamVersion;
         public readonly string StreamId;
         public readonly string Type;
-        private readonly Func<CancellationToken, Task<string>> _getJsonData;
+        private readonly Func<CancellationToken, Task<string?>> _getJsonData;
 
         public StreamMessage(
             string streamId,
@@ -25,8 +25,8 @@
             long position,
             DateTime createdUtc,
             string type,
-            string jsonMetadata,
-            string jsonData)
+            string? jsonMetadata,
+            string? jsonData)
             : this(streamId,
                 messageId,
                 streamVersion,
@@ -44,8 +44,8 @@
             long position,
             DateTime createdUtc,
             string type,
-            string jsonMetadata,
-            Func<CancellationToken, Task<string>> getJsonData)
+            string? jsonMetadata,
+            Func<CancellationToken, Task<string?>> getJsonData)
         {
             MessageId = messageId;
             StreamId = streamId;
@@ -67,7 +67,7 @@
         ///     The Json Data of the message. If the message has been subsequently deleted since this 
         ///     StreamMessage was created, then it will return null.
         /// </returns>
-        public Task<string> GetJsonData(CancellationToken cancellationToken = default)
+        public Task<string?> GetJsonData(CancellationToken cancellationToken = default)
         {
             return _getJsonData(cancellationToken);
         }

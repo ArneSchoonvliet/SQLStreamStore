@@ -12,7 +12,7 @@ namespace SqlStreamStore
         protected override async Task<ListStreamsPage> ListStreamsInternal(
             Pattern pattern,
             int maxCount,
-            string continuationToken,
+            string? continuationToken,
             ListNextStreamsPage listNextStreamsPage,
             CancellationToken cancellationToken)
         {
@@ -58,14 +58,14 @@ namespace SqlStreamStore
                     return BuildFunctionCommand(
                         _schema.ListStreamsStartingWith,
                         transaction,
-                        Parameters.Pattern(pattern.Value),
+                        Parameters.Pattern(p.Value!),
                         Parameters.MaxCount(maxCount),
                         Parameters.OptionalAfterIdInternal(afterIdInternal));
                 case Pattern.EndingWith p:
                     return BuildFunctionCommand(
                         _schema.ListStreamsEndingWith,
                         transaction,
-                        Parameters.Pattern(pattern.Value),
+                        Parameters.Pattern(p.Value!),
                         Parameters.MaxCount(maxCount),
                         Parameters.OptionalAfterIdInternal(afterIdInternal));
 

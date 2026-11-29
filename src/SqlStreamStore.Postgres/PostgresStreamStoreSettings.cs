@@ -1,5 +1,7 @@
 ﻿namespace SqlStreamStore
 {
+    using System;
+    using System.Text.RegularExpressions;
     using Npgsql;
     using SqlStreamStore.Imports.Ensure.That;
     using SqlStreamStore.Infrastructure;
@@ -15,36 +17,43 @@
         /// </summary>
         /// <param name="connectionString">The connection string.</param>
         /// <param name="gapHandlingSettings">Settings that are used for gap handling</param>
-        public PostgresStreamStoreSettings(string connectionString, GapHandlingSettings gapHandlingSettings = null)
-            : this(gapHandlingSettings)
-        {
-            Ensure.That(connectionString, nameof(connectionString)).IsNotNullOrWhiteSpace();
-            DataSource = new NpgsqlDataSourceBuilder(connectionString)
-                .AddPostgresStreamStoreTypes()
-                .Build();
-            InternalManagedDataSource = true;
-        }
+        public PostgresStreamStoreSettings(string connectionString, GapHandlingSettings? gapHandlingSettings = null)
+            : this(BuildDataSource(connectionString), gapHandlingSettings, internalManagedDataSource: true)
+        { }
 
         /// <summary>
         /// Initializes a new instance of <see cref="PostgresStreamStoreSettings"/>.
         /// </summary>
         /// <param name="dataSource">DataSource for db connection. Make sure you AddPostgresStreamStoreTypes() when building the DataSource</param>
         /// <param name="gapHandlingSettings">Settings that are used for gap handling</param>
-        public PostgresStreamStoreSettings(NpgsqlDataSource dataSource, GapHandlingSettings gapHandlingSettings = null)
-            : this(gapHandlingSettings)
+        public PostgresStreamStoreSettings(NpgsqlDataSource dataSource, GapHandlingSettings? gapHandlingSettings = null)
+            : this(dataSource, gapHandlingSettings, internalManagedDataSource: false)
+        { }
+
+        private PostgresStreamStoreSettings(
+            NpgsqlDataSource dataSource,
+            GapHandlingSettings? gapHandlingSettings,
+            bool internalManagedDataSource)
         {
             Ensure.That(dataSource, nameof(dataSource)).IsNotNull();
+
             DataSource = dataSource;
+            InternalManagedDataSource = internalManagedDataSource;
+            GapHandlingSettings = gapHandlingSettings;
+
+            // The notifier logs where its store logs.
+            CreateStreamStoreNotifier = store => new PollingStreamStoreNotifier(
+                store,
+                loggerFactory: (store as PostgresStreamStore)?.ComponentLoggerFactory);
         }
 
-        /// <summary>
-        /// Initializes a new instance of <see cref="PostgresStreamStoreSettings"/>.
-        /// </summary>
-        /// <param name="gapHandlingSettings">Settings that are used for gap handling</param>
-        private PostgresStreamStoreSettings(
-            GapHandlingSettings gapHandlingSettings = null)
+        private static NpgsqlDataSource BuildDataSource(string connectionString)
         {
-            GapHandlingSettings = gapHandlingSettings;
+            Ensure.That(connectionString, nameof(connectionString)).IsNotNullOrWhiteSpace();
+
+            return new NpgsqlDataSourceBuilder(connectionString)
+                .AddPostgresStreamStoreTypes()
+                .Build();
         }
 
         /// <summary>
@@ -60,18 +69,24 @@
         /// <summary>
         ///    Settings that are used for gap handling.
         /// </summary>
-        public GapHandlingSettings GapHandlingSettings { get; }
+        public GapHandlingSettings? GapHandlingSettings { get; }
 
         /// <summary>
         ///     Allows overriding of the stream store notifier. The default implementation
         ///     creates <see cref="PollingStreamStoreNotifier"/>.
         /// </summary>
-        public CreateStreamStoreNotifier CreateStreamStoreNotifier { get; set; } =
-            store => new PollingStreamStoreNotifier(store);
+        public CreateStreamStoreNotifier? CreateStreamStoreNotifier { get; set; }
 
         /// <summary>
         ///     The schema SQL Stream Store should place database objects into. Defaults to "public".
+        ///     Several stores, each with its own schema, can share one database.
         /// </summary>
+        /// <remarks>
+        ///     The name is placed in SQL statements as is, so it must be a plain (unquoted) PostgreSQL
+        ///     identifier: a letter or underscore followed by letters, digits, underscores or dollar
+        ///     signs, at most 63 characters. PostgreSQL folds it to lower case.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The value is not a plain PostgreSQL identifier.</exception>
         public string Schema
         {
             get => _schema;
@@ -79,9 +94,22 @@
             {
                 Ensure.That(value, nameof(Schema)).IsNotNullOrWhiteSpace();
 
+                if(!IsValidSchemaName(value))
+                {
+                    throw new ArgumentException(
+                        $"'{value}' is not a valid schema name. The name is placed in SQL statements as is, so " +
+                        "it must be a plain PostgreSQL identifier: a letter or underscore followed by letters, " +
+                        "digits, underscores or dollar signs, at most 63 characters.",
+                        nameof(Schema));
+                }
+
                 _schema = value;
             }
         }
+
+        // 63 = NAMEDATALEN - 1, the longest identifier PostgreSQL keeps without truncating.
+        internal static bool IsValidSchemaName(string value)
+            => value != null && Regex.IsMatch(value, @"\A[A-Za-z_][A-Za-z0-9_$]{0,62}\z", RegexOptions.CultureInvariant);
 
         /// <summary>
         ///     Loads the auto_explain module and turns it on for all queries. Useful for index tuning.
@@ -97,11 +125,6 @@
             get => _getUtcNow;
             set => _getUtcNow = value ?? SystemClock.GetUtcNow;
         }
-
-        /// <summary>
-        ///     The log name used for any of the log messages.
-        /// </summary>
-        public string LogName { get; } = nameof(PostgresStreamStore);
 
         /// <summary>
         ///     Allows setting whether or not deleting expired (i.e., older than maxCount) messages happens in the same database transaction as append to stream or not.

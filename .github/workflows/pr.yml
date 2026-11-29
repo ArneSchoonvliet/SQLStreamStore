@@ -3,32 +3,34 @@ name: PR
 on:
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push to the pull request makes the run for the previous one pointless.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        test: ["inmem", "postgres"]
+        test: ["unit", "postgres"]
 
     runs-on: ubuntu-latest
     name: Test ${{ matrix.test }}
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_PASSWORD: password
-        ports:
-          - 5432:5432
-        options: --name sql-stream-store-tests-postgres
+    timeout-minutes: 20
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v2
+      uses: actions/checkout@v7
       with:
-        fetch-depth: 0
-    - name: Pull Containers
-      shell: bash
-      run: docker pull alpinelinux/docker-cli:latest-x86_64
+        fetch-depth: 0 # MinVer derives the version from the tags
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    # The postgres tests start their own PostgreSQL container (Testcontainers) on the runner's Docker.
     - name: Build and Test
-      shell: bash
-      run: ./build.sh test-${{ matrix.test }}
+      run: dotnet run --project build -- test-${{ matrix.test }}

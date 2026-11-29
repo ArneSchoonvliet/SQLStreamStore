@@ -1,18 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
   <PropertyGroup>
-    <NoWarn>$(NoWarn);1701;1702;1705;1591;CS0618</NoWarn>
-    <LangVersion>7.3</LangVersion>
+    <!-- xUnit1051: the suite predates TestContext.Current.CancellationToken; tests rely on their own timeouts. -->
+    <NoWarn>$(NoWarn);1701;1702;1705;1591;CS0618;xUnit1051</NoWarn>
+    <LangVersion>latest</LangVersion>
     <IsTestProject>true</IsTestProject>
+    <!-- xUnit v3 test projects are executables. -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <!--
+    The libraries are built against the lowest Npgsql they support (see Directory.Packages.props). The tests
+    run them with a newer one, as applications do; "-p:TestNpgsqlVersion=10.0.3" runs them with another.
+  -->
+  <PropertyGroup Condition="'$(TestNpgsqlVersion)' == ''">
+    <TestNpgsqlVersion>11.0.0</TestNpgsqlVersion>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Like an application, the tests get whatever that Npgsql depends on, e.g. a newer logging package. -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.0" />
-    <PackageReference Include="Shouldly" Version="4.3.0" />
-    <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Npgsql" VersionOverride="$(TestNpgsqlVersion)" />
   </ItemGroup>
 </Project>

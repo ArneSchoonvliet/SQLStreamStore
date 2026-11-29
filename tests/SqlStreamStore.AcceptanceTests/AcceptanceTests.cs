@@ -8,21 +8,18 @@
     using SqlStreamStore.Streams;
     using SqlStreamStore.TestUtils;
     using Xunit;
-    using Xunit.Abstractions;
 
     public abstract partial class AcceptanceTests : IAsyncLifetime
     {
         private const string DefaultJsonData = @"{ ""data"": ""data"" }";
         private const string DefaultJsonMetadata = @"{ ""meta"": ""data"" }";
-        private readonly IDisposable _logCapture;
 
         protected AcceptanceTests(ITestOutputHelper testOutputHelper)
         {
             TestOutputHelper = testOutputHelper;
-            _logCapture = CaptureLogs(testOutputHelper);
         }
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             Fixture = await CreateFixture();
         }
@@ -33,17 +30,17 @@
 
         protected ITestOutputHelper TestOutputHelper { get; }
 
-        public Task DisposeAsync()
+        public ValueTask DisposeAsync()
         {
             Fixture.Dispose();
-            _logCapture.Dispose();
-            return Task.CompletedTask;
+            return default;
         }
 
+        /// <summary>
+        ///     Creates the store under test. The fixture is expected to send the store's logs to
+        ///     <see cref="TestOutputHelper"/>.
+        /// </summary>
         protected abstract Task<IStreamStoreFixture> CreateFixture();
-
-        private static IDisposable CaptureLogs(ITestOutputHelper testOutputHelper) 
-            => LoggingHelper.Capture(testOutputHelper);
 
         [Fact]
         public async Task When_dispose_and_read_then_should_throw()

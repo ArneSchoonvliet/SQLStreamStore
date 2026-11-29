@@ -46,30 +46,16 @@
             };
         }
 
-        public static NpgsqlParameter MetadataStreamId(PostgresqlStreamId value)
-        {
-            return new NpgsqlParameter<string>
-            {
-                NpgsqlDbType = NpgsqlDbType.Char,
-                Size = StreamIdSize,
-                TypedValue = value.Id
-            };
-        }
+        public static NpgsqlParameter MetadataStreamId(PostgresqlStreamId value) => StreamId(value);
 
-        public static NpgsqlParameter MetadataStreamIdOriginal(PostgresqlStreamId value)
-        {
-            return new NpgsqlParameter<string>
-            {
-                NpgsqlDbType = NpgsqlDbType.Char,
-                Size = StreamIdSize,
-                TypedValue = value.IdOriginal
-            };
-        }
+        // Same type as any other original id: as a CHAR(42) the id of the metadata stream was cut off.
+        public static NpgsqlParameter MetadataStreamIdOriginal(PostgresqlStreamId value) => StreamIdOriginal(value);
 
-        public static NpgsqlParameter DeletedMessages(PostgresqlStreamId streamId, params Guid[] messageIds)
+        public static NpgsqlParameter DeletedMessages(Schema schema, PostgresqlStreamId streamId, params Guid[] messageIds)
         {
             return new NpgsqlParameter<PostgresNewStreamMessage[]>
             {
+                DataTypeName = schema.NewStreamMessageArrayTypeName,
                 TypedValue = Array.ConvertAll(
                     messageIds,
                     messageId => PostgresNewStreamMessage.FromNewStreamMessage(
@@ -78,10 +64,11 @@
             };
         }
 
-        public static NpgsqlParameter DeletedStreamMessage(PostgresqlStreamId streamId)
+        public static NpgsqlParameter DeletedStreamMessage(Schema schema, PostgresqlStreamId streamId)
         {
             return new NpgsqlParameter<PostgresNewStreamMessage>
             {
+                DataTypeName = schema.NewStreamMessageTypeName,
                 TypedValue = PostgresNewStreamMessage.FromNewStreamMessage(
                     Deleted.CreateStreamDeletedMessage(streamId.IdOriginal))
             };
@@ -111,15 +98,17 @@
                 };
         }
 
-        public static NpgsqlParameter NewStreamMessages(NewStreamMessage[] value)
+        public static NpgsqlParameter NewStreamMessages(Schema schema, NewStreamMessage[] value)
         {
             return new NpgsqlParameter<PostgresNewStreamMessage[]>
             {
+                DataTypeName = schema.NewStreamMessageArrayTypeName,
                 TypedValue = Array.ConvertAll(value, PostgresNewStreamMessage.FromNewStreamMessage)
             };
         }
 
         public static NpgsqlParameter MetadataStreamMessage(
+            Schema schema,
             PostgresqlStreamId streamId,
             int expectedVersion,
             MetadataMessage value)
@@ -127,6 +116,7 @@
             var jsonData = SimpleJson.SerializeObject(value);
             return new NpgsqlParameter<PostgresNewStreamMessage>
             {
+                DataTypeName = schema.NewStreamMessageTypeName,
                 TypedValue = PostgresNewStreamMessage.FromNewStreamMessage(
                     new NewStreamMessage(
                         MetadataMessageIdGenerator.Create(streamId.IdOriginal, expectedVersion, jsonData),

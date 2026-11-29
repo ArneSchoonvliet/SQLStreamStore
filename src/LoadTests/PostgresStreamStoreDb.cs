@@ -2,9 +2,9 @@
 {
     using System;
     using System.Threading.Tasks;
+    using Serilog.Extensions.Logging;
     using SqlStreamStore;
     using SqlStreamStore.TestUtils.Postgres;
-    using Xunit.Abstractions;
 
     public class PostgresStreamStoreDb : IDisposable
     {
@@ -24,7 +24,7 @@
             _databaseManager = new PostgresServer(connectionString);
         }
 
-        public async Task<PostgresStreamStore> GetPostgresStreamStore(GapHandlingSettings gapHandlingSettings, bool scavengeAsynchronously = false)
+        public async Task<PostgresStreamStore> GetPostgresStreamStore(GapHandlingSettings? gapHandlingSettings, bool scavengeAsynchronously = false)
         {
             var store = await GetUninitializedPostgresStreamStore(gapHandlingSettings, scavengeAsynchronously);
 
@@ -33,7 +33,7 @@
             return store;
         }
 
-        public async Task<PostgresStreamStore> GetUninitializedPostgresStreamStore(GapHandlingSettings gapHandlingSettings, bool scavengeAsynchronously = false)
+        public async Task<PostgresStreamStore> GetUninitializedPostgresStreamStore(GapHandlingSettings? gapHandlingSettings, bool scavengeAsynchronously = false)
         {
             await CreateDatabase();
 
@@ -43,7 +43,8 @@
                 ScavengeAsynchronously = scavengeAsynchronously
             };
 
-            return new PostgresStreamStore(settings);
+            // Program.Main configures Serilog's static logger; send the store's logs there too.
+            return new PostgresStreamStore(settings, new SerilogLoggerFactory());
         }
 
         public void Dispose()
@@ -52,12 +53,5 @@
         }
         
         public Task CreateDatabase() => _databaseManager.CreateDatabase();
-
-        private class ConsoleTestoutputHelper : ITestOutputHelper
-        {
-            public void WriteLine(string message) => Console.Write(message);
-
-            public void WriteLine(string format, params object[] args) => Console.WriteLine(format, args);
-        }
     }
 }

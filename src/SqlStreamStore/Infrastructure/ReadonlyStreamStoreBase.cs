@@ -5,10 +5,10 @@ namespace SqlStreamStore.Infrastructure
     using System.Collections.ObjectModel;
     using System.Threading;
     using System.Threading.Tasks;
-    using SqlStreamStore.Logging;
+    using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Logging.Abstractions;
     using SqlStreamStore.Streams;
     using SqlStreamStore.Subscriptions;
-    using SqlStreamStore;
     using SqlStreamStore.Imports.Ensure.That;
 
     /// <summary>
@@ -18,35 +18,50 @@ namespace SqlStreamStore.Infrastructure
     {
         private const int DefaultReloadInterval = 3000;
         private readonly GetUtcNow _getUtcNow;
-        protected readonly ILog Logger;
-        private bool _isDisposed;
-        private readonly MetadataMaxAgeCache _metadataMaxAgeCache;
-        private readonly bool _disableMetadataCache;
-        private readonly GapHandlingSettings _gapHandlingSettings;
+        /// <summary>
+        ///     The logger of this store. Its category is the full name of the store's type.
+        /// </summary>
+        protected readonly ILogger Logger;
 
+        /// <summary>
+        ///     The factory the store was created with, for components the store creates (e.g. subscriptions).
+        /// </summary>
+        protected readonly ILoggerFactory LoggerFactory;
+        private bool _isDisposed;
+        // Null when the store filters expired messages itself, with the max age it reads along with them.
+        private readonly MetadataMaxAgeCache? _metadataMaxAgeCache;
+        private readonly GapHandlingSettings? _gapHandlingSettings;
+
+        /// <param name="metadataMaxAgeCacheExpiry"></param>
+        /// <param name="metadataMaxAgeCacheMaxSize"></param>
+        /// <param name="getUtcNow"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
+        /// <param name="gapHandlingSettings"></param>
         protected ReadonlyStreamStoreBase(
             TimeSpan metadataMaxAgeCacheExpiry,
             int metadataMaxAgeCacheMaxSize,
-            GetUtcNow getUtcNow,
-            string logName,
-            GapHandlingSettings gapHandlingSettings = null)
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
+            : this(getUtcNow, loggerFactory, gapHandlingSettings)
         {
-            _getUtcNow = getUtcNow ?? SystemClock.GetUtcNow;
-            Logger = LogProvider.GetLogger(logName);
-
             _metadataMaxAgeCache = new MetadataMaxAgeCache(this,
                 metadataMaxAgeCacheExpiry,
                 metadataMaxAgeCacheMaxSize,
                 _getUtcNow);
-
-            _gapHandlingSettings = gapHandlingSettings;
         }
 
-        protected ReadonlyStreamStoreBase(GetUtcNow getUtcNow, string logName, GapHandlingSettings gapHandlingSettings = null)
+        /// <param name="getUtcNow"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
+        /// <param name="gapHandlingSettings"></param>
+        protected ReadonlyStreamStoreBase(
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
         {
             _getUtcNow = getUtcNow ?? SystemClock.GetUtcNow;
-            Logger = LogProvider.GetLogger(logName);
-            _disableMetadataCache = true;
+            LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+            Logger = LoggerFactory.CreateLogger(GetType());
             _gapHandlingSettings = gapHandlingSettings;
         }
 
@@ -62,7 +77,7 @@ namespace SqlStreamStore.Infrastructure
             GuardAgainstDisposed();
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.DebugFormat("ReadAllForwards from position {fromPositionInclusive} with max count {maxCount}.",
+            Logger.LogDebug("ReadAllForwards from position {fromPositionInclusive} with max count {maxCount}.",
                 fromPositionInclusive,
                 maxCount);
 
@@ -117,7 +132,7 @@ namespace SqlStreamStore.Infrastructure
             GuardAgainstDisposed();
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.Debug(
+            Logger.LogDebug(
                 "ReadAllBackwards from position {fromPositionInclusive} with max count {maxCount}.",
                 fromPositionInclusive,
                 maxCount);
@@ -140,7 +155,7 @@ namespace SqlStreamStore.Infrastructure
             GuardAgainstDisposed();
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.Debug(
+            Logger.LogDebug(
                 "ReadStreamForwards {streamId} from version {fromVersionInclusive} with max count {maxCount}.",
                 streamId,
                 fromVersionInclusive,
@@ -169,7 +184,7 @@ namespace SqlStreamStore.Infrastructure
             GuardAgainstDisposed();
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.Debug(
+            Logger.LogDebug(
                 "ReadStreamBackwards {streamId} from version {fromVersionInclusive} with max count {maxCount}.",
                 streamId,
                 fromVersionInclusive,
@@ -190,10 +205,10 @@ namespace SqlStreamStore.Infrastructure
             StreamId streamId,
             int? continueAfterVersion,
             StreamMessageReceived streamMessageReceived,
-            SubscriptionDropped subscriptionDropped = null,
-            HasCaughtUp hasCaughtUp = null,
+            SubscriptionDropped? subscriptionDropped = null,
+            HasCaughtUp? hasCaughtUp = null,
             bool prefetchJsonData = true,
-            string name = null)
+            string? name = null)
         {
             Ensure.That(streamId, nameof(streamId)).IsNotNull();
             Ensure.That(streamMessageReceived, nameof(streamMessageReceived)).IsNotNull();
@@ -213,10 +228,10 @@ namespace SqlStreamStore.Infrastructure
         public IAllStreamSubscription SubscribeToAll(
             long? continueAfterPosition,
             AllStreamMessageReceived streamMessageReceived,
-            AllSubscriptionDropped subscriptionDropped = null,
-            HasCaughtUp hasCaughtUp = null,
+            AllSubscriptionDropped? subscriptionDropped = null,
+            HasCaughtUp? hasCaughtUp = null,
             bool prefetchJsonData = true,
-            string name = null)
+            string? name = null)
         {
             Ensure.That(streamMessageReceived, nameof(streamMessageReceived)).IsNotNull();
 
@@ -241,7 +256,7 @@ namespace SqlStreamStore.Infrastructure
                 throw new ArgumentException("Must not start with '$'", nameof(streamId));
             }
 
-            Logger.Debug("GetStreamMetadata {streamId}.", streamId);
+            Logger.LogDebug("GetStreamMetadata {streamId}.", streamId);
 
             return GetStreamMetadataInternal(streamId, cancellationToken);
         }
@@ -273,7 +288,7 @@ namespace SqlStreamStore.Infrastructure
 
         public Task<ListStreamsPage> ListStreams(
             int maxCount = 100,
-            string continuationToken = default,
+            string? continuationToken = default,
             CancellationToken cancellationToken = default)
         {
             Ensure.That(maxCount).IsGt(0);
@@ -286,7 +301,7 @@ namespace SqlStreamStore.Infrastructure
         public Task<ListStreamsPage> ListStreams(
             Pattern pattern,
             int maxCount = 100,
-            string continuationToken = default,
+            string? continuationToken = default,
             CancellationToken cancellationToken = default)
         {
             Ensure.That(maxCount).IsGt(0);
@@ -300,13 +315,18 @@ namespace SqlStreamStore.Infrastructure
 
         public void Dispose()
         {
+            if(_isDisposed)
+            {
+                return;
+            }
+
             OnDispose?.Invoke();
             Dispose(true);
             GC.SuppressFinalize(this);
             _isDisposed = true;
         }
 
-        public event Action OnDispose;
+        public event Action? OnDispose;
 
         protected abstract Task<ReadAllPage> ReadAllForwardsInternal(
             long fromPositionInclusive,
@@ -346,18 +366,18 @@ namespace SqlStreamStore.Infrastructure
             string streamId,
             int? startVersion,
             StreamMessageReceived streamMessageReceived,
-            SubscriptionDropped subscriptionDropped,
-            HasCaughtUp hasCaughtUp,
+            SubscriptionDropped? subscriptionDropped,
+            HasCaughtUp? hasCaughtUp,
             bool prefetchJsonData,
-            string name);
+            string? name);
 
         protected abstract IAllStreamSubscription SubscribeToAllInternal(
             long? fromPosition,
             AllStreamMessageReceived streamMessageReceived,
-            AllSubscriptionDropped subscriptionDropped,
-            HasCaughtUp hasCaughtUp,
+            AllSubscriptionDropped? subscriptionDropped,
+            HasCaughtUp? hasCaughtUp,
             bool prefetchJsonData,
-            string name);
+            string? name);
 
         protected abstract Task<StreamMetadataResult> GetStreamMetadataInternal(
             string streamId,
@@ -366,7 +386,7 @@ namespace SqlStreamStore.Infrastructure
         protected abstract Task<ListStreamsPage> ListStreamsInternal(
             Pattern pattern,
             int maxCount,
-            string continuationToken,
+            string? continuationToken,
             ListNextStreamsPage listNextStreamsPage,
             CancellationToken cancellationToken);
 
@@ -390,7 +410,7 @@ namespace SqlStreamStore.Infrastructure
             ReadNextAllPage readNext,
             CancellationToken cancellationToken)
         {
-            Logger.Info("ReadAllForwards: gap detected in position, reloading after {DefaultReloadInterval}ms", DefaultReloadInterval);
+            Logger.LogInformation("ReadAllForwards: gap detected in position, reloading after {DefaultReloadInterval}ms", DefaultReloadInterval);
             await Task.Delay(DefaultReloadInterval, cancellationToken).ConfigureAwait(false);
             var reloadedPage = await ReadAllForwardsInternal(fromPositionInclusive, maxCount, prefetch, readNext, cancellationToken)
                 .ConfigureAwait(false);
@@ -402,14 +422,12 @@ namespace SqlStreamStore.Infrastructure
             ReadNextStreamPage readNext,
             CancellationToken cancellationToken)
         {
-            if(page.StreamId.StartsWith("$"))
+            if(_metadataMaxAgeCache == null || page.StreamId.StartsWith('$'))
             {
                 return page;
             }
 
-            int? maxAge = _metadataMaxAgeCache == null
-                ? null
-                : await _metadataMaxAgeCache.GetMaxAge(page.StreamId, cancellationToken).ConfigureAwait(false);
+            var maxAge = await _metadataMaxAgeCache.GetMaxAge(page.StreamId, cancellationToken).ConfigureAwait(false);
             if(!maxAge.HasValue)
             {
                 return page;
@@ -447,7 +465,7 @@ namespace SqlStreamStore.Infrastructure
             ReadNextAllPage readNext,
             CancellationToken cancellationToken)
         {
-            if(_disableMetadataCache)
+            if(_metadataMaxAgeCache == null)
             {
                 return readAllPage;
             }
@@ -462,9 +480,7 @@ namespace SqlStreamStore.Infrastructure
                     continue;
                 }
 
-                int? maxAge = _metadataMaxAgeCache == null
-                    ? null
-                    : await _metadataMaxAgeCache.GetMaxAge(streamMessage.StreamId, cancellationToken).ConfigureAwait(false);
+                var maxAge = await _metadataMaxAgeCache.GetMaxAge(streamMessage.StreamId, cancellationToken).ConfigureAwait(false);
                 if(!maxAge.HasValue)
                 {
                     valid.Add(streamMessage);
@@ -499,7 +515,7 @@ namespace SqlStreamStore.Infrastructure
             var currentUtc = _getUtcNow();
             foreach(var message in messages)
             {
-                if(message.StreamId.StartsWith("$"))
+                if(message.StreamId.StartsWith('$'))
                 {
                     valid.Add(message);
                     continue;

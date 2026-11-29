@@ -19,20 +19,41 @@
             using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
             using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
             {
-                await DeleteStreamInternal(
-                    streamIdInfo.PostgresqlStreamId,
-                    expectedVersion,
-                    transaction,
-                    cancellationToken).ConfigureAwait(false);
-
-                await DeleteStreamInternal(
-                    streamIdInfo.MetadataPosgresqlStreamId,
-                    ExpectedVersion.Any,
-                    transaction,
-                    cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await DeleteStreamInTransaction(streamIdInfo, expectedVersion, transaction, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch(WrongExpectedVersionException)
+                {
+                    await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    throw;
+                }
 
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        ///     Deletes a stream and its metadata stream. Never commits or rolls back the transaction.
+        /// </summary>
+        private async Task DeleteStreamInTransaction(
+            StreamIdInfo streamIdInfo,
+            int expectedVersion,
+            NpgsqlTransaction transaction,
+            CancellationToken cancellationToken)
+        {
+            await DeleteStreamInternal(
+                streamIdInfo.PostgresqlStreamId,
+                expectedVersion,
+                transaction,
+                cancellationToken).ConfigureAwait(false);
+
+            await DeleteStreamInternal(
+                streamIdInfo.MetadataPosgresqlStreamId,
+                ExpectedVersion.Any,
+                transaction,
+                cancellationToken).ConfigureAwait(false);
         }
 
         private async Task DeleteStreamInternal(
@@ -50,7 +71,7 @@
                 Parameters.DeletionTrackingDisabled(_settings.DisableDeletionTracking),
                 _settings.DisableDeletionTracking ? Parameters.Empty() : Parameters.DeletedStreamId,
                 _settings.DisableDeletionTracking ? Parameters.Empty() : Parameters.DeletedStreamIdOriginal,
-                _settings.DisableDeletionTracking ? Parameters.Empty() : Parameters.DeletedStreamMessage(streamId)))
+                _settings.DisableDeletionTracking ? Parameters.Empty() : Parameters.DeletedStreamMessage(_schema, streamId)))
             {
                 try
                 {
@@ -58,8 +79,6 @@
                 }
                 catch(PostgresException ex) when(ex.IsWrongExpectedVersion())
                 {
-                    await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-
                     throw new WrongExpectedVersionException(
                         ErrorMessages.DeleteStreamFailedWrongExpectedVersion(streamId.IdOriginal, expectedVersion),
                         streamId.IdOriginal,
@@ -102,7 +121,7 @@
                 Parameters.CreatedUtc(_settings.GetUtcNow?.Invoke()),
                 _settings.DisableDeletionTracking
                     ? Parameters.Empty()
-                    : Parameters.DeletedMessages(streamIdInfo.PostgresqlStreamId, eventIds)))
+                    : Parameters.DeletedMessages(_schema, streamIdInfo.PostgresqlStreamId, eventIds)))
             {
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }

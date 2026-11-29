@@ -5,6 +5,7 @@ namespace SqlStreamStore
     using System.Threading.Tasks;
     using Shouldly;
     using SqlStreamStore.Streams;
+    using SqlStreamStore.TestUtils;
     using Xunit;
 
     public partial class AcceptanceTests
@@ -163,6 +164,159 @@ namespace SqlStreamStore
             // Assert
             allMessagesPage.Messages.Count(message => message.StreamId == streamId1).ShouldBe(2);
             allMessagesPage.Messages.Count(message => message.StreamId == streamId2).ShouldBe(4);
+        }
+
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_a_page_has_only_expired_messages_then_can_read_stream_forwards_past_it()
+        {
+            const string streamId = "stream-1";
+            await AppendFourExpiredAndTwoLiveMessages(streamId);
+
+            var page = await Store.ReadStreamForwards(streamId, StreamVersion.Start, 2);
+
+            page.Messages.ShouldBeEmpty();
+            page.IsEnd.ShouldBeFalse();
+            page.NextStreamVersion.ShouldBe(2);
+
+            var messages = page.Messages.ToList();
+            while(!page.IsEnd)
+            {
+                page = await page.ReadNext();
+                messages.AddRange(page.Messages);
+            }
+
+            messages.Select(message => message.StreamVersion).ShouldBe(new[] { 4, 5 });
+        }
+
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_a_page_has_only_expired_messages_then_can_read_stream_backwards_past_it()
+        {
+            const string streamId = "stream-1";
+            await AppendFourExpiredAndTwoLiveMessages(streamId);
+
+            var page = await Store.ReadStreamBackwards(streamId, 3, 2);
+
+            page.Messages.ShouldBeEmpty();
+            page.IsEnd.ShouldBeFalse();
+            page.NextStreamVersion.ShouldBe(1);
+
+            page = await Store.ReadStreamBackwards(streamId, StreamVersion.End, 2);
+            var messages = page.Messages.ToList();
+            while(!page.IsEnd)
+            {
+                page = await page.ReadNext();
+                messages.AddRange(page.Messages);
+            }
+
+            messages.Select(message => message.StreamVersion).ShouldBe(new[] { 5, 4 });
+        }
+
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_a_page_has_only_expired_messages_then_can_read_all_forwards_past_it()
+        {
+            const string streamId = "stream-1";
+            var firstExpiredPosition = await AppendFourExpiredAndTwoLiveMessages(streamId);
+
+            var page = await Store.ReadAllForwards(firstExpiredPosition, 2);
+
+            page.Messages.ShouldBeEmpty();
+            page.IsEnd.ShouldBeFalse();
+            page.NextPosition.ShouldBe(firstExpiredPosition + 2);
+
+            var messages = page.Messages.ToList();
+            while(!page.IsEnd)
+            {
+                page = await page.ReadNext();
+                messages.AddRange(page.Messages);
+            }
+
+            // Only this stream: reading an expired message also deletes it, which the store may record
+            // in its own stream of deletions.
+            messages
+                .Where(message => message.StreamId == streamId)
+                .Select(message => message.StreamVersion)
+                .ShouldBe(new[] { 4, 5 });
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_pages_have_only_expired_messages_then_stream_subscription_should_receive_the_messages_after_them()
+        {
+            const string streamId = "stream-1";
+            await AppendExpiredMessagesAndOneLiveMessage(streamId, expiredCount: 25);
+
+            var received = new TaskCompletionSource<StreamMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using(Store.SubscribeToStream(
+                streamId,
+                StreamVersion.None,
+                (_, message, __) =>
+                {
+                    received.TrySetResult(message);
+                    return Task.CompletedTask;
+                },
+                (_, reason, exception) => received.TrySetException(
+                    exception ?? new InvalidOperationException($"Subscription dropped: {reason}"))))
+            {
+                var message = await received.Task.WithTimeout();
+
+                message.StreamVersion.ShouldBe(25);
+            }
+        }
+
+        [Fact, Trait("Category", "Subscriptions")]
+        public async Task When_pages_have_only_expired_messages_then_all_subscription_should_receive_the_messages_after_them()
+        {
+            const string streamId = "stream-1";
+            await AppendExpiredMessagesAndOneLiveMessage(streamId, expiredCount: 25);
+
+            var received = new TaskCompletionSource<StreamMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using(Store.SubscribeToAll(
+                Position.None,
+                (_, message, __) =>
+                {
+                    if(message.StreamId == streamId)
+                    {
+                        received.TrySetResult(message);
+                    }
+                    return Task.CompletedTask;
+                },
+                (_, reason, exception) => received.TrySetException(
+                    exception ?? new InvalidOperationException($"Subscription dropped: {reason}"))))
+            {
+                var message = await received.Task.WithTimeout();
+
+                message.StreamVersion.ShouldBe(25);
+            }
+        }
+
+        /// <summary>
+        ///     Versions 0 to 3 of the stream have expired, versions 4 and 5 have not.
+        /// </summary>
+        /// <returns>The position of the first expired message.</returns>
+        private async Task<long> AppendFourExpiredAndTwoLiveMessages(string streamId)
+        {
+            var currentUtc = new DateTime(2016, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Fixture.GetUtcNow = () => currentUtc;
+
+            await Store.SetStreamMetadata(streamId, maxAge: 30);
+            var result = await Store.AppendToStream(streamId, ExpectedVersion.NoStream, CreateNewStreamMessages(1, 2, 3, 4));
+            currentUtc += TimeSpan.FromSeconds(60);
+            await Store.AppendToStream(streamId, ExpectedVersion.Any, CreateNewStreamMessages(5, 6));
+
+            return result.CurrentPosition - 3;
+        }
+
+        /// <summary>
+        ///     More expired messages than a subscription reads at once, followed by one that has not expired.
+        /// </summary>
+        private async Task AppendExpiredMessagesAndOneLiveMessage(string streamId, int expiredCount)
+        {
+            var currentUtc = new DateTime(2016, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Fixture.GetUtcNow = () => currentUtc;
+
+            await Store.SetStreamMetadata(streamId, maxAge: 30);
+            await Store.AppendToStream(streamId, ExpectedVersion.NoStream, CreateNewStreamMessageSequence(1, expiredCount));
+            currentUtc += TimeSpan.FromSeconds(60);
+            await Store.AppendToStream(streamId, ExpectedVersion.Any, CreateNewStreamMessages(expiredCount + 1));
         }
     }
 }

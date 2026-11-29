@@ -1,12 +1,12 @@
 # Set default behaviour, in case users don't have core.autocrlf set.
-* text=atuo
+* text=auto
 
 [attr]utf16 diff merge -lf
 *.ncrunchproject utf16 eol=lf
 
 # Custom for Visual Studio
 *.sln text eol=crlf merge=union
-*.csproj merge=union
+*.csproj text merge=union
 *.vbproj merge=union
 *.fsproj merge=union
 *.dbproj merge=union
@@ -21,7 +21,7 @@
 *.manifest text
 *.bat text
 *.cmd text
-*.sh text
+*.sh text eol=lf
 *.txt text
 *.dat text
 *.rc text
@@ -30,9 +30,7 @@
 *.js text
 *.css text
 *.html text
-*.sln text
 *.DotSettings text
-*.csproj text
 *.ncrunchproject text
 *.fs text
 *.fsproj text
@@ -42,7 +40,6 @@
 *.targets text
 *.markdown text
 *.md text
-*.bat text
 *.xslt text
 
 # Declare files that will always have CRLF line endings on checkout.

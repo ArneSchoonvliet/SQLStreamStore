@@ -7,7 +7,8 @@
     using SqlStreamStore.Streams;
     using SqlStreamStore;
     using SqlStreamStore.Imports.AsyncEx.Nito.AsyncEx.Coordination;
-    using SqlStreamStore.Logging;
+    using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Logging.Abstractions;
 
     /// <summary>
     ///     Represents a subscription to all streams.
@@ -16,7 +17,6 @@
     public sealed class AllStreamSubscription : IAllStreamSubscription
     {
         public const int DefaultPageSize = 10;
-        private static readonly ILog s_logger = LogProvider.GetLogger("SqlStreamStore.Subscriptions.AllStreamSubscription");
         private int _pageSize = DefaultPageSize;
         private long _nextPosition;
         private readonly IReadonlyStreamStore _readonlyStreamStore;
@@ -27,19 +27,24 @@
         private readonly IDisposable _notification;
         private readonly CancellationTokenSource _disposed = new CancellationTokenSource();
         private readonly AsyncAutoResetEvent _streamStoreNotification = new AsyncAutoResetEvent();
-        private readonly TaskCompletionSource<object> _started = new TaskCompletionSource<object>();
+        // Continuations run elsewhere: whoever awaits Started must not run on (and block) the subscription's loop.
+        private readonly TaskCompletionSource<object?> _started
+            = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly InterlockedBoolean _notificationRaised = new InterlockedBoolean();
+        private readonly ILogger _logger;
 
         public AllStreamSubscription(
             long? continueAfterPosition,
             IReadonlyStreamStore readonlyStreamStore,
             IObservable<Unit> streamStoreAppendedNotification,
             AllStreamMessageReceived streamMessageReceived,
-            AllSubscriptionDropped subscriptionDropped,
-            HasCaughtUp hasCaughtUp,
+            AllSubscriptionDropped? subscriptionDropped,
+            HasCaughtUp? hasCaughtUp,
             bool prefetchJsonData,
-            string name)
+            string? name,
+            ILoggerFactory? loggerFactory = null)
         {
+            _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<AllStreamSubscription>();
             FromPosition = continueAfterPosition;
             LastPosition = continueAfterPosition;
             _nextPosition = continueAfterPosition + 1 ?? Position.Start;
@@ -50,7 +55,7 @@
             _hasCaughtUp = hasCaughtUp ?? (_ => { });
             Name = string.IsNullOrWhiteSpace(name) ? Guid.NewGuid().ToString() : name;
 
-            readonlyStreamStore.OnDispose += ReadonlyStreamStoreOnOnDispose;
+            readonlyStreamStore.OnDispose += OnStoreDisposed;
 
             _notification = streamStoreAppendedNotification.Subscribe(_ =>
             {
@@ -59,7 +64,7 @@
 
             Task.Run(PullAndPush);
 
-            s_logger.Info(
+            _logger.LogInformation(
                 "AllStream subscription created {name} continuing after position {position}",
                 Name,
                 continueAfterPosition?.ToString() ?? "<null>");
@@ -92,22 +97,47 @@
                 return;
             }
             _disposed.Cancel();
-            _notification.Dispose();
+            ReleaseStore();
+
+            // The drop is notified by the loop when it notices, never from here: applications block in that
+            // callback (they wait and subscribe again), which must not hold up whoever disposes.
         }
 
-        private void ReadonlyStreamStoreOnOnDispose()
+        private void OnStoreDisposed() => Dispose();
+
+        /// <summary>
+        ///     Stops listening to the store. Without this the store keeps every subscription it ever
+        ///     had alive (and keeps notifying it) until the store itself is disposed.
+        /// </summary>
+        private void ReleaseStore()
         {
-            _readonlyStreamStore.OnDispose -= ReadonlyStreamStoreOnOnDispose;
-            Dispose();
+            _readonlyStreamStore.OnDispose -= OnStoreDisposed;
+            _notification.Dispose();
         }
 
         private async Task PullAndPush()
         {
-            if (FromPosition == Position.End)
+            try
             {
-                await Initialize().ConfigureAwait(false);
+                if (FromPosition == Position.End)
+                {
+                    await Initialize().ConfigureAwait(false);
+                }
             }
-            _started.SetResult(null);
+            catch (Exception ex)
+            {
+                // The drop has been notified already. Whoever awaits Started must not wait forever.
+                if (ex is OperationCanceledException)
+                {
+                    _started.TrySetCanceled();
+                }
+                else
+                {
+                    _started.TrySetException(ex);
+                }
+                throw;
+            }
+            _started.TrySetResult(null);
 
             while (true)
             {
@@ -119,6 +149,13 @@
                     var page = await Pull().ConfigureAwait(false);
 
                     await Push(page).ConfigureAwait(false);
+
+                    // A page can be empty without being the end: when every message on it has expired.
+                    // Continue after it, or the same page would be read over and over.
+                    if (page.NextPosition > _nextPosition)
+                    {
+                        _nextPosition = page.NextPosition;
+                    }
 
                     if ((!lastHasCaughtUp.HasValue && page.IsEnd) ||
                        ((!lastHasCaughtUp.HasValue || lastHasCaughtUp.Value != page.IsEnd)
@@ -137,7 +174,7 @@
                 {
                     await _streamStoreNotification.WaitAsync(_disposed.Token).ConfigureAwait(false);
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException)
                 {
                     NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                     throw;
@@ -154,26 +191,21 @@
                 headPosition = await _readonlyStreamStore.ReadHeadPosition(_disposed.Token)
                     .ConfigureAwait(false);
             }
-            catch (ObjectDisposedException)
-            {
-                NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
-                throw;
-            }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (EndedByDisposal(ex))
             {
                 NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                 throw;
             }
             catch (Exception ex)
             {
-                s_logger.ErrorException($"Error reading stream {Name}", ex);
+                _logger.LogError(ex, "Error reading stream {name}", Name);
                 NotifySubscriptionDropped(SubscriptionDroppedReason.StreamStoreError, ex);
                 throw;
             }
 
-            // Only new Messages, i.e. the one after the current last one.
-            // Edge case for empty store where Next position 0 (when FromPosition = 0)
-            _nextPosition = headPosition == 0 ? 0 : headPosition + 1;
+            // Only new messages, i.e. the ones after the current last one. The head position of an empty
+            // store is -1, so this is 0 there. (Position 0 is the first message, not an empty store.)
+            _nextPosition = headPosition + 1;
         }
 
         private async Task<ReadAllPage> Pull()
@@ -185,24 +217,27 @@
                     .ReadAllForwards(_nextPosition, MaxCountPerRead, _prefetchJsonData, _disposed.Token)
                     .ConfigureAwait(false);
             }
-            catch(ObjectDisposedException)
-            {
-                NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
-                throw;
-            }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (EndedByDisposal(ex))
             {
                 NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                 throw;
             }
             catch (Exception ex)
             {
-                s_logger.ErrorException($"Error reading all stream {Name}", ex);
+                _logger.LogError(ex, "Error reading all stream {name}", Name);
                 NotifySubscriptionDropped(SubscriptionDroppedReason.StreamStoreError, ex);
                 throw;
             }
             return readAllPage;
         }
+
+        /// <summary>
+        ///     Whether a read failed because the subscription or the store was disposed. A read that the
+        ///     disposal interrupts can fail in any way, which is not an error of the store.
+        /// </summary>
+        private bool EndedByDisposal(Exception exception)
+            => exception is ObjectDisposedException or OperationCanceledException
+               || _disposed.IsCancellationRequested;
 
         private async Task Push(ReadAllPage page)
         {
@@ -221,17 +256,18 @@
                 }
                 catch (Exception ex)
                 {
-                    s_logger.ErrorException(
-                        $"Exception with subscriber receiving message {Name}" +
-                        $"Message: {message}.",
-                        ex);
+                    _logger.LogError(
+                        ex,
+                        "Exception with subscriber receiving message {name}. Message: {message}.",
+                        Name,
+                        message);
                     NotifySubscriptionDropped(SubscriptionDroppedReason.SubscriberError, ex);
                     throw;
                 }
             }
         }
 
-        private void NotifySubscriptionDropped(SubscriptionDroppedReason reason, Exception exception = null)
+        private void NotifySubscriptionDropped(SubscriptionDroppedReason reason, Exception? exception = null)
         {
             if (_notificationRaised.CompareExchange(true, false))
             {
@@ -239,14 +275,20 @@
             }
             try
             {
-                s_logger.InfoException($"All stream subscription dropped {Name}. Reason: {reason}", exception);
+                _logger.LogInformation(exception, "All stream subscription dropped {name}. Reason: {reason}", Name, reason);
                 _subscriptionDropped.Invoke(this, reason, exception);
             }
             catch (Exception ex)
             {
-                s_logger.ErrorException(
-                    $"Error notifying subscriber that subscription has been dropped ({Name}).",
-                    ex);
+                _logger.LogError(
+                    ex,
+                    "Error notifying subscriber that subscription has been dropped ({name}).",
+                    Name);
+            }
+            finally
+            {
+                // A dropped subscription never continues; the subscriber creates a new one.
+                ReleaseStore();
             }
         }
     }

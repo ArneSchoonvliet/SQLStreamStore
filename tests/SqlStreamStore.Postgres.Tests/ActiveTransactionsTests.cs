@@ -70,5 +70,24 @@
             // 4294967299 % 2^32 = 3 -> difference between 4294967295 and 3 is large (>= HALF_BOUNDARY) => snapshot is newer
             Assert.True(tx.IsSnapshotTransactionHigher(4294967299));
         }
+
+        [Fact]
+        public void SharesTransactionsWith_CommonXid()
+        {
+            var initial = new ActiveTransactions(new List<uint> { 10, 11 });
+
+            Assert.True(initial.SharesTransactionsWith(new ActiveTransactions(new List<uint> { 11, 12 })));
+            Assert.False(initial.SharesTransactionsWith(new ActiveTransactions(new List<uint> { 12, 13 })));
+            Assert.False(initial.SharesTransactionsWith(new ActiveTransactions(new List<uint>())));
+        }
+
+        [Fact]
+        public void SharesTransactionsWith_CommonXid_WrappedInOnlyOneSet()
+        {
+            // Xid 3 counts as wrapped around in the first set only.
+            var initial = new ActiveTransactions(new List<uint> { 3, 4294967295 });
+
+            Assert.True(initial.SharesTransactionsWith(new ActiveTransactions(new List<uint> { 3, 4 })));
+        }
     }
 }

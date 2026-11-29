@@ -7,7 +7,6 @@
     using System.Threading;
     using System.Threading.Tasks;
 
-    using EasyConsole;
 
     using Npgsql;
 
@@ -20,7 +19,7 @@
     {
         private static readonly object s_lock = new object();
         private static readonly List<long> s_db = new List<long>();
-        private static IAllStreamSubscription s_subscription;
+        private static IAllStreamSubscription? s_subscription;
         public override async Task Run(CancellationToken ct)
         {
             Output.WriteLine("");
@@ -180,7 +179,7 @@
 
                 linkedToken.Cancel();
                 linkedToken.Dispose();
-                s_subscription.Dispose();
+                s_subscription?.Dispose();
 
                 lock (s_lock)
                 {
@@ -220,7 +219,7 @@
                           Parameters.MetadataStreamId(streamIdInfo.MetadataPosgresqlStreamId),
                           Parameters.ExpectedVersion(expectedVersion),
                           Parameters.CreatedUtc(SystemClock.GetUtcNow.Invoke()),
-                          Parameters.NewStreamMessages(messages)))
+                          Parameters.NewStreamMessages(schema, messages)))
                 {
                     try
                     {

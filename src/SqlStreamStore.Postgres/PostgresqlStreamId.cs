@@ -35,7 +35,7 @@
         public bool Equals(PostgresqlStreamId other)
             => string.Equals(Id, other.Id) && string.Equals(IdOriginal, other.IdOriginal);
 
-        public override bool Equals(object obj) => obj is PostgresqlStreamId other && Equals(other);
+        public override bool Equals(object? obj) => obj is PostgresqlStreamId other && Equals(other);
 
         public override int GetHashCode()
         {

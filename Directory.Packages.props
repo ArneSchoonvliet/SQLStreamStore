@@ -1,0 +1,35 @@
+<Project>
+  <!-- Central Package Management: every package version lives here. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Not for the tests, which take the dependencies of the Npgsql they run with (tests/Directory.Build.props). -->
+    <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == ''">true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Libraries. These three are what the packages depend on, so they are the lowest versions the code
+         works with and not the newest: an application cannot use an older version than a package it
+         references asks for, so every increase here forces that upgrade on every application. The tests
+         run with a newer Npgsql, see tests/Directory.Build.props.
+         The logging package already depends on the dependency injection one, in the same version, so
+         naming it here brings no new package into an application. -->
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+    <PackageVersion Include="Npgsql" Version="9.0.4" />
+    <PackageVersion Include="MinVer" Version="8.0.0" />
+    <!-- Tools / build -->
+    <PackageVersion Include="Bullseye" Version="6.3.0" />
+    <PackageVersion Include="SimpleExec" Version="13.1.0" />
+    <PackageVersion Include="McMaster.Extensions.CommandLineUtils" Version="5.1.0" />
+    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageVersion Include="Serilog.Extensions.Logging" Version="10.0.0" />
+    <!-- Tests -->
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageVersion Include="Shouldly" Version="4.3.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.3" />
+  </ItemGroup>
+</Project>

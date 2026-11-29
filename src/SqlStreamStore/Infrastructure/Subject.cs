@@ -38,7 +38,6 @@
 
             return new DelegateDisposable(() =>
             {
-                IObserver<T> _;
                 _observers.TryRemove(guid, out _);
             });
         }

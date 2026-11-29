@@ -26,6 +26,21 @@
             metadata.MetadataJson.ShouldBeNull();
         }
 
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_set_stream_metadata_with_wrong_expected_version_then_should_throw()
+        {
+            const string streamId = "stream-1";
+            await Store.SetStreamMetadata(streamId, maxAge: 2, metadataJson: DefaultStreamMetadataJson);
+
+            var exception = await Record.ExceptionAsync(() =>
+                Store.SetStreamMetadata(streamId, expectedStreamMetadataVersion: 5, maxAge: 3));
+
+            var wrongExpectedVersion = exception.ShouldBeOfType<WrongExpectedVersionException>();
+            wrongExpectedVersion.StreamId.Value.ShouldBe(streamId);
+            wrongExpectedVersion.ExpectedVersion.ShouldBe(5);
+            (await Store.GetStreamMetadata(streamId)).MaxAge.ShouldBe(2);
+        }
+
         [Theory, Trait("Category", "StreamMetadata"), InlineData(ExpectedVersion.NoStream), InlineData(ExpectedVersion.Any)]
         public async Task Can_set_and_get_stream_metadata_for_non_existent_stream(int expectedVersion)
         {
@@ -144,6 +159,18 @@
             metadata.MaxAge.ShouldBe(30);
             metadata.MaxCount.ShouldBe(2);
             metadata.MetadataJson.ShouldBeNull();
+        }
+
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_set_metadata_then_metadata_message_should_have_the_metadata_stream_id()
+        {
+            // Longer than the 42 characters of the internal (hashed) stream id.
+            var streamId = "stream-" + new string('a', 60);
+
+            await Store.SetStreamMetadata(streamId, maxAge: 2, maxCount: 3, metadataJson: "meta");
+
+            var page = await Store.ReadAllForwards(Position.Start, 10);
+            page.Messages.Select(message => message.StreamId).ShouldBe(new[] { "$$" + streamId });
         }
     }
 }

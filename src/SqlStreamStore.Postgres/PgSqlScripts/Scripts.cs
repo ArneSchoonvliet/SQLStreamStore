@@ -2,6 +2,7 @@
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Globalization;
     using System.IO;
     using System.Reflection;
 
@@ -58,11 +59,31 @@
         private string Scavenge => GetScript(nameof(Scavenge));
 
         private string SetStreamMetadata => GetScript(nameof(SetStreamMetadata));
-        public string Migration => GetScript("Migration");
+
+        private string SchemaVersion => GetScript(nameof(SchemaVersion));
+
+        private string MigrationPreamble => GetScript("Migration");
+
+        /// <summary>
+        ///     Upgrades an existing schema. It shares <see cref="Functions"/> and <see cref="SchemaVersion"/>
+        ///     with <see cref="CreateSchema"/>, so an upgraded database cannot end up with different
+        ///     functions or a different version than a new one.
+        /// </summary>
+        public string Migration => string.Join(
+            Environment.NewLine,
+            MigrationPreamble,
+            Functions,
+            SchemaVersion);
 
         public string CreateSchema => string.Join(
             Environment.NewLine,
             Tables,
+            Functions,
+            SchemaVersion);
+
+        /// <summary>Every function of the store. All of them are CREATE OR REPLACE.</summary>
+        private string Functions => string.Join(
+            Environment.NewLine,
             AppendToStream,
             DeleteStream,
             DeleteStreamMessages,
@@ -98,7 +119,10 @@
                     {
                         return reader
                             .ReadToEnd()
-                            .Replace("__schema__", _schema);
+                            .Replace("__schema__", _schema)
+                            .Replace(
+                                "__version__",
+                                PostgresStreamStore.CurrentVersion.ToString(CultureInfo.InvariantCulture));
                     }
                 }
             });

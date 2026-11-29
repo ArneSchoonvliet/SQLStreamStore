@@ -39,15 +39,26 @@ BEGIN
 
   END IF;
 
-  IF _expected_version = -1 /* ExpectedVersion.Empty */
+  IF _expected_version = -1 /* ExpectedVersion.EmptyStream */
   THEN
+    SELECT __schema__.streams.version, __schema__.streams.position
+        INTO _current_version, _current_position
+    FROM __schema__.streams
+    WHERE __schema__.streams.id = _stream_id;
 
-    IF _success = 0 AND
-       cardinality(_new_stream_messages) > 0 AND
-       (SELECT __schema__.streams.version FROM __schema__.streams WHERE __schema__.streams.id_internal = _stream_id_internal) > 0
+    IF _current_version >= 0 AND cardinality(_new_stream_messages) > 0
     THEN
+      /* The stream is not empty, so this can only be a repeat of an earlier append. Never insert:
+         that would fill holes left by deleted messages and move the stream version backwards. */
+      PERFORM __schema__.enforce_idempotent_append(
+                _stream_id,
+                0,
+                false,
+                _new_stream_messages);
 
-      RAISE EXCEPTION 'WrongExpectedVersion';
+      RETURN QUERY
+      SELECT _current_version, _current_position;
+      RETURN;
     END IF;
   ELSIF _expected_version = -3 /* ExpectedVersion.NoStream */
     THEN

@@ -3,7 +3,6 @@
     using System;
     using System.Threading;
     using System.Threading.Tasks;
-    using EasyConsole;
     using SqlStreamStore;
 
     public abstract class LoadTest
@@ -12,45 +11,45 @@
 
         protected async Task<(IStreamStore, Action)> GetStore(CancellationToken cancellationToken, string schema = "public")
         {
-            IStreamStore streamStore = null;
-            IDisposable disposable = null;
-            string connectionString = null;
+            IStreamStore? streamStore = null;
+            IDisposable? disposable = null;
 
             Output.WriteLine(ConsoleColor.Yellow, "Store type:");
             await new Menu()
-                .AddSync("InMem", () => streamStore = new InMemoryStreamStore())
                 .Add("Postgres (Docker)",
                     async ct =>
                     {
                         var fixture = new PostgresStreamStoreDb(schema);
-                        Console.WriteLine(fixture.ConnectionString);
                         
-                        var newGapHandlingEnabled = await Input.ReadEnum<YesNo>("Use new gap handling: ", ct) == YesNo.Yes;
+                        var newGapHandlingEnabled = Input.ReadEnum<YesNo>("Use new gap handling: ") == YesNo.Yes;
                         
                         streamStore = await fixture.GetPostgresStreamStore(newGapHandlingEnabled ? new GapHandlingSettings(5000, 20000) : null);
+                        Console.WriteLine(fixture.ConnectionString);
                         disposable = fixture;
-                        connectionString = fixture.ConnectionString;
                     })
                 .Add("Postgres (Server)",
                     async ct =>
                     {
                         Console.Write("Enter the connection string: ");
-                        connectionString = Console.ReadLine();
+                        var connectionString = Console.ReadLine()
+                            ?? throw new InvalidOperationException("No connection string was entered.");
                         var postgresStreamStoreDb = new PostgresStreamStoreDb(schema, connectionString);
                         Console.WriteLine(postgresStreamStoreDb.ConnectionString);
                         
-                        var newGapHandlingEnabled = await Input.ReadEnum<YesNo>("Use new gap handling: ", ct) == YesNo.Yes;
+                        var newGapHandlingEnabled = Input.ReadEnum<YesNo>("Use new gap handling: ") == YesNo.Yes;
                         
                         streamStore = await postgresStreamStoreDb.GetPostgresStreamStore(newGapHandlingEnabled ? new GapHandlingSettings(5000, 20000) : null);
                         disposable = postgresStreamStoreDb;
                     })
                 .Display(cancellationToken);
 
+            var store = streamStore ?? throw new InvalidOperationException("No store type was selected.");
+
             return (
-                streamStore,
+                store,
                 () =>
                 {
-                    streamStore.Dispose();
+                    store.Dispose();
                     disposable?.Dispose();
                 });
         }

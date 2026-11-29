@@ -10,10 +10,10 @@
             string streamId,
             int? startVersion,
             StreamMessageReceived streamMessageReceived,
-            SubscriptionDropped subscriptionDropped,
-            HasCaughtUp hasCaughtUp,
+            SubscriptionDropped? subscriptionDropped,
+            HasCaughtUp? hasCaughtUp,
             bool prefetchJsonData,
-            string name) => new StreamSubscription(
+            string? name) => new StreamSubscription(
             streamId,
             startVersion,
             this,
@@ -22,16 +22,17 @@
             subscriptionDropped,
             hasCaughtUp,
             prefetchJsonData,
-            name);
+            name,
+            LoggerFactory);
 
 
         protected override IAllStreamSubscription SubscribeToAllInternal(
             long? fromPosition,
             AllStreamMessageReceived streamMessageReceived,
-            AllSubscriptionDropped subscriptionDropped,
-            HasCaughtUp hasCaughtUp,
+            AllSubscriptionDropped? subscriptionDropped,
+            HasCaughtUp? hasCaughtUp,
             bool prefetchJsonData,
-            string name)
+            string? name)
             => new AllStreamSubscription(
                 fromPosition,
                 this,
@@ -40,7 +41,8 @@
                 subscriptionDropped,
                 hasCaughtUp,
                 prefetchJsonData,
-                name);
+                name,
+                LoggerFactory);
 
         private IObservable<Unit> GetStoreObservable => _streamStoreNotifier.Value;
     }

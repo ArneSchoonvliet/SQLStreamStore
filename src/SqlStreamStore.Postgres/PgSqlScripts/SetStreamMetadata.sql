@@ -1,7 +1,12 @@
+/* Up to package 6.0.0 the original id of the metadata stream was a CHAR(42). With another parameter
+   type CREATE OR REPLACE adds a function instead of replacing that one, so it is dropped here. */
+DROP FUNCTION IF EXISTS __schema__.set_stream_metadata(
+  CHAR(42), CHAR(42), CHAR(42), INT, INT, INT, TIMESTAMP WITH TIME ZONE, __schema__.new_stream_message);
+
 CREATE OR REPLACE FUNCTION __schema__.set_stream_metadata(
   _stream_id                   CHAR(42),
   _metadata_stream_id          CHAR(42),
-  _metadata_stream_id_original CHAR(42),
+  _metadata_stream_id_original VARCHAR(1000),
   _max_age                     INT,
   _max_count                   INT,
   _expected_version            INT,
