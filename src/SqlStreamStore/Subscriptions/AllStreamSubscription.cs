@@ -27,7 +27,9 @@
         private readonly IDisposable _notification;
         private readonly CancellationTokenSource _disposed = new CancellationTokenSource();
         private readonly AsyncAutoResetEvent _streamStoreNotification = new AsyncAutoResetEvent();
-        private readonly TaskCompletionSource<object?> _started = new TaskCompletionSource<object?>();
+        // Continuations run elsewhere: whoever awaits Started must not run on (and block) the subscription's loop.
+        private readonly TaskCompletionSource<object?> _started
+            = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly InterlockedBoolean _notificationRaised = new InterlockedBoolean();
         private readonly ILogger _logger;
 
@@ -53,7 +55,7 @@
             _hasCaughtUp = hasCaughtUp ?? (_ => { });
             Name = string.IsNullOrWhiteSpace(name) ? Guid.NewGuid().ToString() : name;
 
-            readonlyStreamStore.OnDispose += ReadonlyStreamStoreOnOnDispose;
+            readonlyStreamStore.OnDispose += OnStoreDisposed;
 
             _notification = streamStoreAppendedNotification.Subscribe(_ =>
             {
@@ -95,22 +97,47 @@
                 return;
             }
             _disposed.Cancel();
-            _notification.Dispose();
+            ReleaseStore();
+
+            // The drop is notified by the loop when it notices, never from here: applications block in that
+            // callback (they wait and subscribe again), which must not hold up whoever disposes.
         }
 
-        private void ReadonlyStreamStoreOnOnDispose()
+        private void OnStoreDisposed() => Dispose();
+
+        /// <summary>
+        ///     Stops listening to the store. Without this the store keeps every subscription it ever
+        ///     had alive (and keeps notifying it) until the store itself is disposed.
+        /// </summary>
+        private void ReleaseStore()
         {
-            _readonlyStreamStore.OnDispose -= ReadonlyStreamStoreOnOnDispose;
-            Dispose();
+            _readonlyStreamStore.OnDispose -= OnStoreDisposed;
+            _notification.Dispose();
         }
 
         private async Task PullAndPush()
         {
-            if (FromPosition == Position.End)
+            try
             {
-                await Initialize().ConfigureAwait(false);
+                if (FromPosition == Position.End)
+                {
+                    await Initialize().ConfigureAwait(false);
+                }
             }
-            _started.SetResult(null);
+            catch (Exception ex)
+            {
+                // The drop has been notified already. Whoever awaits Started must not wait forever.
+                if (ex is OperationCanceledException)
+                {
+                    _started.TrySetCanceled();
+                }
+                else
+                {
+                    _started.TrySetException(ex);
+                }
+                throw;
+            }
+            _started.TrySetResult(null);
 
             while (true)
             {
@@ -122,6 +149,13 @@
                     var page = await Pull().ConfigureAwait(false);
 
                     await Push(page).ConfigureAwait(false);
+
+                    // A page can be empty without being the end: when every message on it has expired.
+                    // Continue after it, or the same page would be read over and over.
+                    if (page.NextPosition > _nextPosition)
+                    {
+                        _nextPosition = page.NextPosition;
+                    }
 
                     if ((!lastHasCaughtUp.HasValue && page.IsEnd) ||
                        ((!lastHasCaughtUp.HasValue || lastHasCaughtUp.Value != page.IsEnd)
@@ -140,7 +174,7 @@
                 {
                     await _streamStoreNotification.WaitAsync(_disposed.Token).ConfigureAwait(false);
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException)
                 {
                     NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                     throw;
@@ -157,12 +191,7 @@
                 headPosition = await _readonlyStreamStore.ReadHeadPosition(_disposed.Token)
                     .ConfigureAwait(false);
             }
-            catch (ObjectDisposedException)
-            {
-                NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
-                throw;
-            }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (EndedByDisposal(ex))
             {
                 NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                 throw;
@@ -174,9 +203,9 @@
                 throw;
             }
 
-            // Only new Messages, i.e. the one after the current last one.
-            // Edge case for empty store where Next position 0 (when FromPosition = 0)
-            _nextPosition = headPosition == 0 ? 0 : headPosition + 1;
+            // Only new messages, i.e. the ones after the current last one. The head position of an empty
+            // store is -1, so this is 0 there. (Position 0 is the first message, not an empty store.)
+            _nextPosition = headPosition + 1;
         }
 
         private async Task<ReadAllPage> Pull()
@@ -188,12 +217,7 @@
                     .ReadAllForwards(_nextPosition, MaxCountPerRead, _prefetchJsonData, _disposed.Token)
                     .ConfigureAwait(false);
             }
-            catch(ObjectDisposedException)
-            {
-                NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
-                throw;
-            }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (EndedByDisposal(ex))
             {
                 NotifySubscriptionDropped(SubscriptionDroppedReason.Disposed);
                 throw;
@@ -206,6 +230,14 @@
             }
             return readAllPage;
         }
+
+        /// <summary>
+        ///     Whether a read failed because the subscription or the store was disposed. A read that the
+        ///     disposal interrupts can fail in any way, which is not an error of the store.
+        /// </summary>
+        private bool EndedByDisposal(Exception exception)
+            => exception is ObjectDisposedException or OperationCanceledException
+               || _disposed.IsCancellationRequested;
 
         private async Task Push(ReadAllPage page)
         {
@@ -252,6 +284,11 @@
                     ex,
                     "Error notifying subscriber that subscription has been dropped ({name}).",
                     Name);
+            }
+            finally
+            {
+                // A dropped subscription never continues; the subscriber creates a new one.
+                ReleaseStore();
             }
         }
     }

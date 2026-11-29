@@ -1,3 +1,5 @@
+// Enlist does not exist in a released package yet, so a baseline run (see tests/README.md) leaves this out.
+#if !BASELINE
 namespace SqlStreamStore
 {
     using System;
@@ -13,12 +15,12 @@ namespace SqlStreamStore
     ///     Tests for <see cref="PostgresStreamStore.Enlist"/>, modelled on a transactional inbox:
     ///     claim an inbox row and write to streams atomically, in a transaction the caller owns.
     /// </summary>
-    public class EnlistedStreamWriterTests : IClassFixture<PostgresStreamStoreV3FixturePool>
+    public class EnlistedStreamWriterTests : IClassFixture<PostgresStreamStoreFixturePool>
     {
-        private readonly PostgresStreamStoreV3FixturePool _fixturePool;
+        private readonly PostgresStreamStoreFixturePool _fixturePool;
         private readonly ITestOutputHelper _output;
 
-        public EnlistedStreamWriterTests(PostgresStreamStoreV3FixturePool fixturePool, ITestOutputHelper output)
+        public EnlistedStreamWriterTests(PostgresStreamStoreFixturePool fixturePool, ITestOutputHelper output)
         {
             _fixturePool = fixturePool;
             _output = output;
@@ -334,6 +336,27 @@ namespace SqlStreamStore
         }
 
         [Fact]
+        public async Task Append_without_messages_reports_the_position_the_transaction_has_reached()
+        {
+            using var fixture = await _fixturePool.Get(_output);
+            var store = fixture.PostgresStreamStore;
+
+            await using var connection = await store.OpenConnection(CancellationToken.None);
+            await using var tx = await connection.BeginTransactionAsync();
+            var writer = store.Enlist(tx);
+            var appended = await writer.AppendToStream("order-1", ExpectedVersion.NoStream, Messages(1, 2));
+
+            // With an expected version and no messages there is nothing to do, and the result is that
+            // version at the head position. The head as this transaction sees it: it includes the two
+            // messages above, which nobody else can see yet.
+            var result = await writer.AppendToStream("order-1", 1, Array.Empty<NewStreamMessage>());
+
+            result.CurrentVersion.ShouldBe(1);
+            result.CurrentPosition.ShouldBe(appended.CurrentPosition);
+            (await store.ReadHeadPosition()).ShouldBeLessThan(appended.CurrentPosition);
+        }
+
+        [Fact]
         public async Task Rejects_the_same_input_as_the_store()
         {
             using var fixture = await _fixturePool.Get(_output);
@@ -432,3 +455,4 @@ namespace SqlStreamStore
         }
     }
 }
+#endif

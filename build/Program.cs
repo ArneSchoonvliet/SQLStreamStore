@@ -13,12 +13,14 @@ namespace build
     class Program
     {
         private const string ArtifactsDir = "artifacts";
-        private const string BuildHalDocs = "build-hal-docs";
         private const string Build = "build";
         private const string Clean = "clean";
         private const string TestAll = "test-all";
         private const string TestUnit = "test-unit";
         private const string TestPostgres = "test-postgres";
+        private const string TestBaseline = "test-baseline";
+        // The released package that "test-baseline" compares the behaviour with, see tests/README.md.
+        private const string BaselineVersion = "6.0.0";
         private const string Pack = "pack";
         private const string Publish = "publish";
         private static readonly List<string> TestProjectsWithFailures = [];
@@ -62,6 +64,10 @@ namespace build
             Target(TestAll,
                 dependsOn: [TestUnit, TestPostgres]);
 
+            Target(TestBaseline,
+                dependsOn: [Build],
+                () => Baseline.Check(BaselineVersion, ArtifactsDir));
+
             Target(Pack,
                 dependsOn: [Clean, Build],
                 forEach: ["SqlStreamStore", "SqlStreamStore.Postgres", "SqlStreamStore.SchemaCreationScriptTool"],
@@ -71,6 +77,10 @@ namespace build
                 dependsOn: [Pack],
                 () =>
                 {
+                    // In the default target the tests ran before this, and their failures are collected
+                    // instead of thrown so that every test project runs. Never publish such a build.
+                    ThrowIfTestsFailed();
+
                     var packagesToPush = Directory.GetFiles(ArtifactsDir, "*.nupkg", SearchOption.TopDirectoryOnly);
                     Console.WriteLine($"Found packages to publish: {string.Join("; ", packagesToPush)}");
 
@@ -88,39 +98,20 @@ namespace build
                     }
                 });
 
-            Target(BuildHalDocs,
-                () =>
-                {
-                    Run("yarn", workingDirectory: "./tools/hal-docs");
-
-                    var srcDirectory = new DirectoryInfo("./src");
-
-                    var schemaDirectories = srcDirectory.GetFiles("*.schema.json", SearchOption.AllDirectories)
-                        .Select(schemaFile => schemaFile.DirectoryName)
-                        .Distinct()
-                        .Select(schemaDirectory => schemaDirectory.Replace(Path.DirectorySeparatorChar, '/'));
-
-                    foreach(var schemaDirectory in schemaDirectories)
-                    {
-                        Run("node",
-                            $"node_modules/@adobe/jsonschema2md/cli.js -n --input {schemaDirectory} --out {schemaDirectory} --schema-out=-",
-                            "tools/hal-docs");
-                    }
-                });
-
             Target("default",
-                dependsOn: [Clean, TestAll, Publish],
-                () =>
-                {
-                    if(TestProjectsWithFailures.Any())
-                    {
-                        var projects = string.Join(", ", TestProjectsWithFailures);
-                        throw new Exception($"One or more tests failed in the following projects: {projects}");
-                    }
-                });
+                dependsOn: [Clean, TestAll, Publish]);
 
             await RunTargetsAndExitAsync(args);
             return;
+
+            void ThrowIfTestsFailed()
+            {
+                if(TestProjectsWithFailures.Count > 0)
+                {
+                    var projects = string.Join(", ", TestProjectsWithFailures);
+                    throw new Exception($"One or more tests failed in the following projects: {projects}");
+                }
+            }
 
             void RunTest(string project)
             {

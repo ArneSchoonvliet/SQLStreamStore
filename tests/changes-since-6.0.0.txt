@@ -1,0 +1,131 @@
+# Behaviour that changed on purpose since package 6.0.0.
+#
+# Each line names a test that fails when the tests run against the released 6.0.0 package (see README.md
+# in this directory), under a heading that says what changed. "dotnet run --project build -- test-baseline"
+# fails when a test fails against 6.0.0 without being listed here, or is listed here without failing. So a
+# behaviour change is either a regression or it is written down in this file, with the reason.
+#
+# A name without arguments covers every case of a theory. "*" stands for anything.
+
+# ----------------------------------------------------------------------------------------------------------
+# Changes in the database functions. They take effect when the migration script has run, with either version
+# of the library.
+# ----------------------------------------------------------------------------------------------------------
+
+## append_to_stream: ExpectedVersion.EmptyStream (-1) on a stream that has messages never appends.
+## Before, a batch that started with the messages already in the stream and continued with new ones
+## appended the new ones ([1,2,3] + [1,2,3,4] became [1,2,3,4]), and after the first message was deleted
+## the batch was written into the hole it left, moving the stream version back. Now both throw
+## WrongExpectedVersionException, as ExpectedVersion.NoStream always did. Repeating a batch that is already
+## there is still accepted, and a stream that does not exist is still created.
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_append_stream_with_expected_version_empty_stream_and_additional_messages_then_should_throw
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_append_stream_with_expected_version_empty_stream_and_first_message_was_deleted_then_should_throw
+
+## delete_stream: the expected version is honoured. ExpectedVersion.Any, the default, is unchanged.
+## Before: ExpectedVersion.NoStream deleted a stream that exists; ExpectedVersion.EmptyStream always threw;
+## a version number was accepted for an empty stream; and the number was compared with the version of the
+## last message that is left instead of the version of the stream.
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_delete_stream_with_expected_version_no_stream_and_stream_exists_then_should_throw
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_delete_empty_stream_with_expected_version_empty_stream_then_should_delete
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_delete_empty_stream_with_expected_version_number_then_should_throw
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_delete_stream_after_its_last_message_was_deleted_then_expected_version_should_be_the_head_version
+
+# ----------------------------------------------------------------------------------------------------------
+# Changes in the library. They take effect when an application references the new package, with either
+# version of the database functions.
+# ----------------------------------------------------------------------------------------------------------
+
+## Reading past messages that have expired (streams with a max age).
+## Before, a page of which every message had expired made ReadAllForwards throw
+## ArgumentOutOfRangeException, made ReadStreamForwards continue after the end of the stream, and made
+## ReadStreamBackwards report the end. Now the next page starts after the last message that was read, so such
+## a page is empty without being the end.
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_a_page_has_only_expired_messages_then_can_read_all_forwards_past_it
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_a_page_has_only_expired_messages_then_can_read_stream_forwards_past_it
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_a_page_has_only_expired_messages_then_can_read_stream_backwards_past_it
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_pages_have_only_expired_messages_then_all_subscription_should_receive_the_messages_after_them
+SqlStreamStore.Subscriptions.SubscriptionTests.All_subscription_continues_after_a_page_without_messages
+SqlStreamStore.Subscriptions.SubscriptionTests.Stream_subscription_continues_after_a_page_without_messages
+
+## Reading all messages while an append is not committed yet (with gap handling switched on).
+## Before, when a page had waited for such an append and was read again, it could say that it was the end
+## while there were messages after it: when the position right after the page was a gap as well. Whoever stops
+## reading at the end, like a rebuild of a read model, then stopped too early. Subscriptions are not affected:
+## they look again when the store is written to.
+SqlStreamStore.PostgresStreamStoreApplicationSetupAcceptanceTests.When_a_page_had_a_gap_and_the_position_after_the_page_is_a_gap_too_then_the_page_should_not_be_the_end
+
+## Subscribing from the end.
+## Before, an all stream subscription from Position.End to a store with exactly one message delivered that
+## message again, and StreamSubscription.LastVersion was one more than the head version.
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.Given_streamstore_with_one_message_can_subscribe_to_all_stream_from_end
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_subscribe_to_a_stream_from_end_then_last_version_should_be_the_head_version
+
+## A subscription that cannot start or is disposed.
+## Before, Started never completed when the head of the store could not be read, and an all stream
+## subscription that was disposed during a read could report StreamStoreError instead of Disposed.
+SqlStreamStore.Subscriptions.SubscriptionTests.When_the_head_of_the_store_cannot_be_read_then_started_fails_instead_of_never_completing
+SqlStreamStore.Subscriptions.SubscriptionTests.When_the_head_of_the_stream_cannot_be_read_then_started_fails_instead_of_never_completing
+SqlStreamStore.Subscriptions.SubscriptionTests.When_all_subscription_is_disposed_during_a_read_then_should_drop_with_reason_Disposed
+
+## What is cleaned up.
+## Before, the store never disposed the notifier it created (it kept polling), and it kept every subscription
+## it ever had alive and notified until the store itself was disposed.
+SqlStreamStore.PostgresStreamStoreLifetimeTests.Disposing_the_store_disposes_the_notifier_it_created
+SqlStreamStore.PostgresStreamStoreLifetimeTests.A_dropped_all_subscription_no_longer_listens_to_the_notifier
+SqlStreamStore.PostgresStreamStoreLifetimeTests.A_dropped_stream_subscription_no_longer_listens_to_the_notifier
+SqlStreamStore.PostgresStreamStoreLifetimeTests.The_store_does_not_keep_a_disposed_subscription_alive
+
+## Stream metadata.
+## Before, the id of the metadata stream was cut off at 42 characters where it is stored, and a wrong
+## expected version gave a PostgresException instead of a WrongExpectedVersionException.
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_set_metadata_then_metadata_message_should_have_the_metadata_stream_id
+SqlStreamStore.PostgresStreamStore*AcceptanceTests.When_set_stream_metadata_with_wrong_expected_version_then_should_throw
+
+## Stores in different schemas of one database, which did not work before.
+SqlStreamStore.MultipleSchemasTests.Stores_can_share_one_data_source
+SqlStreamStore.MultipleSchemasTests.Stores_with_their_own_data_source_can_share_a_database
+
+## The schema name is validated.
+## Before, anything was accepted and put into the SQL as it was.
+SqlStreamStore.PostgresStreamStoreSettingsTests.Schema_rejects_anything_else
+SqlStreamStore.PostgresStreamStoreSettingsTests.Schema_is_limited_to_the_length_postgres_keeps
+
+## Creating, checking, upgrading and dropping the schema.
+## Before, CheckSchema threw on a schema without a version, DropAll left functions behind, and the migration
+## script did not bring a database to the state of a new installation. The schema version is now 6.
+SqlStreamStore.PostgresSchemaTests.Check_schema_reports_a_schema_without_a_version_as_version_0
+SqlStreamStore.PostgresSchemaTests.Drop_all_leaves_nothing_behind
+SqlStreamStore.PostgresSchemaTests.Migration_script_keeps_a_new_installation_up_to_date
+SqlStreamStore.PostgresSchemaTests.Migration_script_upgrades_the_database_of_a_released_package
+
+## Gap handling.
+## Before, GapHandlingSettings accepted negative values and a backoff interval count of 0 (a division by zero
+## while polling), and its exception for a warn time that is not less than the skip time did not name the
+## parameter. ActiveTransactions.SharesTransactionsWith was always false, so that the first of the two
+## polling phases never waited; the second phase waits for more than the first, so the result is the same.
+SqlStreamStore.GapHandlingSettingsTests.The_warn_time_must_not_be_negative
+SqlStreamStore.GapHandlingSettingsTests.The_warn_time_must_be_less_than_the_skip_time
+SqlStreamStore.GapHandlingSettingsTests.The_polling_delay_must_not_be_negative
+SqlStreamStore.GapHandlingSettingsTests.The_backoff_increment_must_not_be_negative
+SqlStreamStore.GapHandlingSettingsTests.The_backoff_interval_count_must_be_positive
+SqlStreamStore.ActiveTransactionsTests.SharesTransactionsWith_CommonXid
+SqlStreamStore.ActiveTransactionsTests.SharesTransactionsWith_CommonXid_WrappedInOnlyOneSet
+
+## The store logs under another name: SqlStreamStore.PostgresStreamStore, where it was PostgresStreamStore.
+## Now every name the library logs under starts with "SqlStreamStore.", so that one log level covers all of
+## it. A level that an application set for "PostgresStreamStore" no longer does anything, and one that it set
+## for "SqlStreamStore" now also applies to the store. Subscriptions and the notifier keep their names.
+SqlStreamStore.PostgresStreamStoreLoggingTests.Logs_under_the_names_that_applications_set_log_levels_for
+
+# ----------------------------------------------------------------------------------------------------------
+# Changes that no test in this repository can show, because they are about what an application sees.
+# ----------------------------------------------------------------------------------------------------------
+
+## Logging: the store has to be registered with AddPostgresStreamStore.
+## Before, the library logged through LibLog, which found Serilog, NLog or log4net in the application by
+## itself. Now it logs through Microsoft.Extensions.Logging. A store registered with AddPostgresStreamStore
+## gets the ILoggerFactory of the container, so it logs through the logging of the application without being
+## given anything (PostgresStreamStoreServiceCollectionTests). A store created with "new PostgresStreamStore"
+## does not know the container: it logs nothing, unless a logger factory is passed as its second argument.
+## So an application that upgrades and keeps registering a store it created itself loses every message of the
+## library, including "Possible SKIPPED EVENT", "Possible DEADLOCK!" and the errors of subscriptions.

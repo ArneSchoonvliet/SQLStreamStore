@@ -36,7 +36,7 @@
                 transaction,
                 cancellationToken).ConfigureAwait(false);
 
-            if(page.Status == PageReadStatus.StreamNotFound)
+            if(page.Status == PageReadStatus.StreamNotFound || page.Messages.Length == 0)
             {
                 return new StreamMetadataResult(streamIdInfo.PostgresqlStreamId.IdOriginal, -1);
             }

@@ -8,7 +8,7 @@
     using Serilog;
 
     [Command(
-        Name = "sqlstreamstore-schema-creation-script", 
+        Name = "sqlstreamstore-schema-creation-script",
         FullName = "SqlStreamStore Schema Creation Script Tool",
         Description = "A tool to generate the SQL Stream Store schema creation script of the various SQL based implementations."
     )]
@@ -18,7 +18,7 @@
         [Argument(0, "sqldialect", "The SQL dialect to generate the schema creation script for: postgres")]
         [McMaster.Extensions.CommandLineUtils.AllowedValues("postgres", IgnoreCase = true)]
         public string? SQLDialect { get; set; }
-        
+
         [Option("-s|--schema <SCHEMA>", "The optional database schema name (only applies to postgres)", CommandOptionType.SingleValue)]
         public string? Schema { get; set; }
 
@@ -45,7 +45,7 @@
                 return 0;
             }
 
-            var exitCode = 0; 
+            var exitCode = 0;
             switch(SQLDialect.ToLowerInvariant())
             {
                 case "postgres":
@@ -66,19 +66,21 @@
                         }
                     }
 
+                    string script;
+                    using(var store = new PostgresStreamStore(postgresSettings))
+                    {
+                        script = store.GetSchemaCreationScript();
+                    }
+
                     if(CreateSchema)
                     {
-                        var script = string.Join(
+                        script = string.Join(
                             Environment.NewLine,
                             $"CREATE SCHEMA IF NOT EXISTS {postgresSettings.Schema};",
-                            new PostgresStreamStore(postgresSettings).GetSchemaCreationScript()
-                        );
-                        File.WriteAllText(Output, script);
+                            script);
                     }
-                    else
-                    {
-                        File.WriteAllText(Output, new PostgresStreamStore(postgresSettings).GetSchemaCreationScript());                        
-                    }
+
+                    File.WriteAllText(Output, script);
                     break;
                 default:
                     Log.Error("The SQL dialect was not recognized: {SQLDialect}", SQLDialect);

@@ -1,9 +1,8 @@
 ﻿namespace SqlStreamStore
 {
-    using System;
-    using System.Runtime.ExceptionServices;
     using System.Threading;
     using System.Threading.Tasks;
+    using Microsoft.Extensions.Logging;
     using Npgsql;
     using SqlStreamStore.Imports.Ensure.That;
     using SqlStreamStore.PgSqlScripts;
@@ -11,32 +10,54 @@
 
     partial class PostgresStreamStore
     {
+        /// <summary>
+        ///     How often an append is attempted when Postgres picks it as the victim of a deadlock.
+        /// </summary>
+        private const int MaxAppendAttempts = 2;
+
         protected override async Task<AppendResult> AppendToStreamInternal(
             string streamId,
             int expectedVersion,
             NewStreamMessage[] messages,
             CancellationToken cancellationToken)
         {
-            int maxRetries = 2; //TODO too much? too little? configurable?
-            Exception exception;
+            var streamIdInfo = new StreamIdInfo(streamId);
+            var result = await AppendWithDeadlockRetry(streamIdInfo, expectedVersion, messages, cancellationToken)
+                .ConfigureAwait(false);
 
-            int retryCount = 0;
-            do
+            if(_settings.ScavengeAsynchronously)
+            {
+                _ = Task.Run(() => TryScavenge(streamIdInfo, cancellationToken), cancellationToken);
+            }
+            else
+            {
+                await TryScavenge(streamIdInfo, cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+
+        private async Task<AppendResult> AppendWithDeadlockRetry(
+            StreamIdInfo streamIdInfo,
+            int expectedVersion,
+            NewStreamMessage[] messages,
+            CancellationToken cancellationToken)
+        {
+            for(var attempt = 1;; attempt++)
             {
                 try
                 {
-                    AppendResult result;
-                    var streamIdInfo = new StreamIdInfo(streamId);
-
                     using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
                     using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                     {
                         try
                         {
-                            result = await ExecuteAppend(transaction, streamIdInfo, expectedVersion, messages, cancellationToken)
+                            var result = await ExecuteAppend(transaction, streamIdInfo, expectedVersion, messages, cancellationToken)
                                 .ConfigureAwait(false);
 
                             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+                            return result;
                         }
                         catch(WrongExpectedVersionException)
                         {
@@ -44,27 +65,17 @@
                             throw;
                         }
                     }
-
-                    if(_settings.ScavengeAsynchronously)
-                    {
-                        _ = Task.Run(() => TryScavenge(streamIdInfo, cancellationToken), cancellationToken);
-                    }
-                    else
-                    {
-                        await TryScavenge(streamIdInfo, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    return result;
                 }
-                catch(PostgresException ex) when(ex.IsDeadlock())
+                catch(PostgresException ex) when(ex.IsDeadlock() && attempt < MaxAppendAttempts)
                 {
-                    exception = ex;
-                    retryCount++;
+                    Logger.LogDebug(
+                        ex,
+                        "Append to stream {streamId} was the victim of a deadlock; retrying (attempt {attempt} of {maxAttempts}).",
+                        streamIdInfo.PostgresqlStreamId.IdOriginal,
+                        attempt,
+                        MaxAppendAttempts);
                 }
-            } while(retryCount < maxRetries);
-
-            ExceptionDispatchInfo.Capture(exception).Throw();
-            return default; // never actually run
+            }
         }
 
         /// <summary>

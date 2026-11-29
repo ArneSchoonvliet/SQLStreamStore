@@ -812,5 +812,116 @@
 
             Assert.All(results, result => result.CurrentVersion.ShouldBe(1));
         }
+
+        // Applications whose aggregates start at version -1 create a stream by appending with that version,
+        // which is ExpectedVersion.EmptyStream, to a stream that does not exist. The tests above always
+        // create the stream empty first.
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_with_expected_version_empty_stream_and_stream_does_not_exist_then_should_create_the_stream()
+        {
+            const string streamId = "stream-1";
+
+            var result = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            result.CurrentVersion.ShouldBe(2);
+            var page = await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10);
+            page.Status.ShouldBe(PageReadStatus.Success);
+            page.Messages.Select(message => message.StreamVersion).ShouldBe(new[] { 0, 1, 2 });
+            page.Messages.Select(message => message.MessageId)
+                .ShouldBe(CreateNewStreamMessages(1, 2, 3).Select(message => message.MessageId));
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_second_time_with_expected_version_empty_stream_to_the_stream_it_created_and_same_messages_then_should_be_idempotent()
+        {
+            const string streamId = "stream-1";
+            var first = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            var second = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            second.CurrentVersion.ShouldBe(first.CurrentVersion);
+            second.CurrentPosition.ShouldBe(first.CurrentPosition);
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages.Length.ShouldBe(3);
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_second_time_with_expected_version_empty_stream_to_the_stream_it_created_and_other_messages_then_should_throw()
+        {
+            const string streamId = "stream-1";
+            await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            var exception = await Record.ExceptionAsync(() =>
+                Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(4, 5, 6)));
+
+            exception.ShouldBeOfType<WrongExpectedVersionException>();
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages
+                .Select(message => message.MessageId)
+                .ShouldBe(CreateNewStreamMessages(1, 2, 3).Select(message => message.MessageId));
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_with_the_version_of_a_stream_created_with_expected_version_empty_stream_then_should_append()
+        {
+            const string streamId = "stream-1";
+            var created = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+
+            var result = await Store.AppendToStream(streamId, created.CurrentVersion, CreateNewStreamMessages(4, 5));
+
+            result.CurrentVersion.ShouldBe(4);
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10)).Messages
+                .Select(message => message.StreamVersion)
+                .ShouldBe(new[] { 0, 1, 2, 3, 4 });
+        }
+
+        // A deleted stream is created again later, e.g. by a process that starts over. With message ids
+        // derived from the content, the new messages can have the ids of the deleted ones.
+        [Theory, Trait("Category", "AppendStream")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task When_append_with_expected_version_empty_stream_after_the_stream_was_deleted_then_should_create_the_stream_again(
+            bool sameMessageIds)
+        {
+            const string streamId = "stream-1";
+            await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, CreateNewStreamMessages(1, 2, 3));
+            await Store.DeleteStream(streamId);
+            var messages = sameMessageIds ? CreateNewStreamMessages(1, 2) : CreateNewStreamMessages(4, 5);
+
+            var result = await Store.AppendToStream(streamId, ExpectedVersion.EmptyStream, messages);
+
+            result.CurrentVersion.ShouldBe(1);
+            var page = await Store.ReadStreamForwards(streamId, StreamVersion.Start, 10);
+            page.Messages.Select(message => message.StreamVersion).ShouldBe(new[] { 0, 1 });
+            page.Messages.Select(message => message.MessageId).ShouldBe(messages.Select(message => message.MessageId));
+        }
+
+        [Fact, Trait("Category", "AppendStream")]
+        public async Task When_append_concurrently_with_expected_version_empty_stream_to_a_stream_that_does_not_exist_then_only_one_should_create_it()
+        {
+            const string streamId = "stream-1";
+            const int writers = 8;
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var appends = Enumerable.Range(0, writers)
+                .Select(writer => Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await Record.ExceptionAsync(() => Store.AppendToStream(
+                        streamId,
+                        ExpectedVersion.EmptyStream,
+                        CreateNewStreamMessages(writer * 10 + 1, writer * 10 + 2)));
+                }))
+                .ToArray();
+            start.SetResult(true);
+            var exceptions = await Task.WhenAll(appends);
+
+            exceptions.Count(exception => exception == null).ShouldBe(1);
+            exceptions.Where(exception => exception != null)
+                .ShouldAllBe(exception => exception is WrongExpectedVersionException);
+            var winner = Array.IndexOf(exceptions, null);
+            (await Store.ReadStreamForwards(streamId, StreamVersion.Start, 100)).Messages
+                .Select(message => message.MessageId)
+                .ShouldBe(CreateNewStreamMessages(winner * 10 + 1, winner * 10 + 2).Select(message => message.MessageId));
+        }
     }
 }

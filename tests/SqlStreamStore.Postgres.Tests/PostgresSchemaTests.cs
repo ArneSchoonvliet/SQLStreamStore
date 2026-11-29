@@ -14,16 +14,16 @@ namespace SqlStreamStore
     /// <summary>
     ///     Upgrading and dropping the database objects of a store.
     /// </summary>
-    public class PostgresSchemaTests : IClassFixture<PostgresStreamStoreV3FixturePool>
+    public class PostgresSchemaTests : IClassFixture<PostgresStreamStoreFixturePool>
     {
         private static readonly CheckSchemaResult s_upToDate = new CheckSchemaResult(
             PostgresStreamStore.CurrentVersion,
             PostgresStreamStore.CurrentVersion);
 
-        private readonly PostgresStreamStoreV3FixturePool _fixturePool;
+        private readonly PostgresStreamStoreFixturePool _fixturePool;
         private readonly ITestOutputHelper _output;
 
-        public PostgresSchemaTests(PostgresStreamStoreV3FixturePool fixturePool, ITestOutputHelper output)
+        public PostgresSchemaTests(PostgresStreamStoreFixturePool fixturePool, ITestOutputHelper output)
         {
             _fixturePool = fixturePool;
             _output = output;
@@ -38,7 +38,7 @@ namespace SqlStreamStore
         {
             using var fixture = await _fixturePool.Get(_output, schema);
             var store = fixture.PostgresStreamStore;
-            var newInstallation = await ReadFunctions(store, schema);
+            var newInstallation = await ReadFunctionsOfNewInstallation(store, schema);
 
             // The database as the old package left it, with data written by its functions.
             await store.DropAll();
@@ -77,18 +77,55 @@ namespace SqlStreamStore
         }
 
         [Fact]
+        public async Task Creating_the_schema_again_upgrades_the_database_of_package_6()
+        {
+            // The functions of package 6.0.0 can all be replaced in place, so for its databases the
+            // migration script is not needed. (Older ones have a read_all that cannot be replaced.)
+            const string schema = "legacy_6";
+            using var fixture = await _fixturePool.Get(_output, schema);
+            var store = fixture.PostgresStreamStore;
+            var newInstallation = await ReadFunctionsOfNewInstallation(store, schema);
+
+            await store.DropAll();
+            await Execute(store, LegacySchema("package-6.0.0", schema));
+            await store.SetStreamMetadata("stream-1", maxCount: 2);
+
+            await store.CreateSchemaIfNotExists();
+
+            (await store.CheckSchema()).ShouldBe(s_upToDate);
+            ShouldBeTheSameFunctions(await ReadFunctions(store, schema), newInstallation);
+            await store.SetStreamMetadata("stream-1", maxCount: 3);
+            var metadata = await store.GetStreamMetadata("stream-1");
+            metadata.MaxCount.ShouldBe(3);
+            metadata.MetadataStreamVersion.ShouldBe(1);
+        }
+
+        [Fact]
         public async Task Migration_script_keeps_a_new_installation_up_to_date()
         {
             // The script used to stamp another version than a new installation got, so that one of
             // the two always failed CheckSchema.
             using var fixture = await _fixturePool.Get(_output);
             var store = fixture.PostgresStreamStore;
-            var newInstallation = await ReadFunctions(store, "dbo");
+            var newInstallation = await ReadFunctionsOfNewInstallation(store, "dbo");
 
             await Execute(store, store.GetMigrationScript());
 
             (await store.CheckSchema()).ShouldBe(s_upToDate);
             ShouldBeTheSameFunctions(await ReadFunctions(store, "dbo"), newInstallation);
+        }
+
+        [Fact]
+        public async Task Check_schema_reports_a_schema_without_a_version_as_version_0()
+        {
+            using var fixture = await _fixturePool.Get(_output);
+            var store = fixture.PostgresStreamStore;
+            await Execute(store, "COMMENT ON SCHEMA dbo IS NULL");
+
+            var result = await store.CheckSchema();
+
+            result.ShouldBe(new CheckSchemaResult(0, PostgresStreamStore.CurrentVersion));
+            result.IsMatch.ShouldBeFalse();
         }
 
         // PostgreSQL folds the schema name to lower case; DropAll also uses it as a string.
@@ -150,6 +187,20 @@ namespace SqlStreamStore
 
             // The script may have replaced the new_stream_message type, which Npgsql caches.
             await connection.ReloadTypesAsync();
+        }
+
+        /// <summary>
+        ///     The functions of a database that has only ever seen the current version. The fixture's database
+        ///     is not one: it is reused, and an earlier test may have upgraded it from an older version.
+        /// </summary>
+        private static async Task<Dictionary<string, string>> ReadFunctionsOfNewInstallation(
+            PostgresStreamStore store,
+            string schema)
+        {
+            await store.DropAll();
+            await store.CreateSchemaIfNotExists();
+
+            return await ReadFunctions(store, schema);
         }
 
         /// <summary>Every function in the schema, by signature, with its body.</summary>

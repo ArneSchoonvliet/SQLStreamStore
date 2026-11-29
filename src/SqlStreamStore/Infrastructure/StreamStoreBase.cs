@@ -4,7 +4,6 @@ namespace SqlStreamStore.Infrastructure
     using System.Threading;
     using System.Threading.Tasks;
     using SqlStreamStore.Streams;
-    using SqlStreamStore;
     using SqlStreamStore.Imports.Ensure.That;
     using Microsoft.Extensions.Logging;
 
@@ -39,7 +38,10 @@ namespace SqlStreamStore.Infrastructure
         /// <param name="getUtcNow"></param>
         /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
         /// <param name="gapHandlingSettings"></param>
-        protected StreamStoreBase(GetUtcNow? getUtcNow, ILoggerFactory? loggerFactory, GapHandlingSettings? gapHandlingSettings = null)
+        protected StreamStoreBase(
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
             : base(getUtcNow, loggerFactory, gapHandlingSettings)
         { }
 

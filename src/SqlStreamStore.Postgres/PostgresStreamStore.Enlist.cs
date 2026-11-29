@@ -92,7 +92,11 @@ namespace SqlStreamStore
                 if(messages.Length == 0 && expectedVersion >= 0)
                 {
                     // Same as the store: with an expected version and no messages there is nothing to do.
-                    var position = await _store.ReadHeadPositionInternal(cancellationToken).ConfigureAwait(false);
+                    // The position is the head as the caller's transaction sees it, so it includes what
+                    // that transaction appended itself.
+                    var position = await InSavepoint(
+                        () => _store.ReadHeadPositionInTransaction(_transaction, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
                     return new AppendResult(expectedVersion, position);
                 }
 

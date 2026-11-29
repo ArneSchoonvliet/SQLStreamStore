@@ -27,8 +27,9 @@
         /// </summary>
         /// <remarks>
         ///     Both <see cref="CreateSchemaIfNotExists"/> and <see cref="GetMigrationScript"/> stamp the
-        ///     database with this number, so increase it with every change to the SQL scripts: that is
-        ///     the only way <see cref="CheckSchema"/> can tell that a database still has the old ones.
+        ///     database with this number, so increase it in every release that changes the SQL scripts:
+        ///     that is the only way <see cref="CheckSchema"/> can tell that a database still has the old
+        ///     ones. (Once per release is enough: no database has the scripts of an unreleased version.)
         /// </remarks>
         public const int CurrentVersion = 6;
 
@@ -36,7 +37,15 @@
         ///     Initializes a new instance of <see cref="PostgresStreamStore"/>
         /// </summary>
         /// <param name="settings">A settings class to configure this instance.</param>
-        public PostgresStreamStore(PostgresStreamStoreSettings settings) : base(settings.GetUtcNow, settings.LoggerFactory, settings.GapHandlingSettings)
+        /// <param name="loggerFactory">
+        ///     Creates the loggers of the store, its subscriptions and the default notifier. Each logs under
+        ///     the full name of its type, e.g. <c>SqlStreamStore.PostgresStreamStore</c>, so a log level for
+        ///     <c>SqlStreamStore</c> covers all of them. Without it, nothing is logged. A store registered with
+        ///     <see cref="PostgresStreamStoreServiceCollectionExtensions.AddPostgresStreamStore"/> gets the one
+        ///     of the container.
+        /// </param>
+        public PostgresStreamStore(PostgresStreamStoreSettings settings, ILoggerFactory? loggerFactory = null)
+            : base(settings.GetUtcNow, loggerFactory, settings.GapHandlingSettings)
         {
             _settings = settings;
             _schema = new Schema(_settings.Schema);
@@ -50,6 +59,11 @@
                 return createStreamStoreNotifier.Invoke(this);
             });
         }
+
+        /// <summary>
+        ///     Where this store logs. The default notifier, which the settings create, logs there too.
+        /// </summary>
+        internal ILoggerFactory ComponentLoggerFactory => LoggerFactory;
 
         internal async Task<NpgsqlConnection> OpenConnection(CancellationToken cancellationToken)
         {
@@ -75,6 +89,8 @@
         /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
         public async Task CreateSchemaIfNotExists(CancellationToken cancellationToken = default)
         {
+            GuardAgainstDisposed();
+
             using(var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             {
                 using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
@@ -92,7 +108,8 @@
                     await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                await connection.ReloadTypesAsync();
+                // The store's composite type may just have been created: make the driver aware of it.
+                await connection.ReloadTypesAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -128,13 +145,17 @@
         /// <returns>A <see cref="CheckSchemaResult"/> representing the result of the operation.</returns>
         public async Task<CheckSchemaResult> CheckSchema(CancellationToken cancellationToken = default)
         {
+            GuardAgainstDisposed();
+
             using(var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             {
                 using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 using(var command = BuildFunctionCommand(_schema.ReadSchemaVersion, transaction))
                 {
-                    var result = (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-                    return new CheckSchemaResult(result, CurrentVersion);
+                    var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+
+                    // A schema without a version stamp is reported as version 0, which never matches.
+                    return new CheckSchemaResult(result is int version ? version : 0, CurrentVersion);
                 }
             }
         }
@@ -230,16 +251,17 @@
                 }
             }
 
-            Logger.LogInformation(
-                "Found {count} message(s) for stream {streamId} to scavenge.",
-                deletedMessageIds.Count,
-                streamIdInfo.PostgresqlStreamId);
-
+            // This runs after every append; only say something when there is something to scavenge.
             if(deletedMessageIds.Count > 0)
             {
+                Logger.LogInformation(
+                    "Found {count} message(s) for stream {streamId} to scavenge.",
+                    deletedMessageIds.Count,
+                    streamIdInfo.PostgresqlStreamId.IdOriginal);
+
                 Logger.LogDebug(
                     "Scavenging the following messages on stream {streamId}: {messageIds}",
-                    streamIdInfo.PostgresqlStreamId,
+                    streamIdInfo.PostgresqlStreamId.IdOriginal,
                     deletedMessageIds);
 
                 await DeleteEventsInternal(
@@ -281,8 +303,23 @@
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
+
+            if(!disposing)
+            {
+                return;
+            }
+
+            // The store created the notifier, so it stops it: a polling notifier would otherwise keep
+            // querying (and failing on) a disposed store for as long as the process lives.
+            if(_streamStoreNotifier.IsValueCreated)
+            {
+                _streamStoreNotifier.Value.Dispose();
+            }
+
             if(_settings.InternalManagedDataSource)
+            {
                 _dataSource.Dispose();
+            }
         }
     }
 }

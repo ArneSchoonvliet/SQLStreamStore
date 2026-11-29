@@ -85,7 +85,8 @@
         /// </returns>
         public bool SharesTransactionsWith(ActiveTransactions other)
         {
-            return TransactionIds.Intersect(other.TransactionIds).Any();
+            // By id: whether an id counts as wrapped around depends on the set it is in.
+            return TransactionIds.Select(x => x.Id).Intersect(other.TransactionIds.Select(x => x.Id)).Any();
         }
 
         /// <summary>

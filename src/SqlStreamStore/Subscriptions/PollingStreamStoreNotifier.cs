@@ -46,9 +46,12 @@
             _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<PollingStreamStoreNotifier>();
             _readHeadPosition = readHeadPosition;
             _interval = interval;
-            Task.Run(Poll, _disposed.Token);
+            Task.Run(Poll);
         }
 
+        /// <summary>
+        ///     Stops polling the store.
+        /// </summary>
         public void Dispose()
         {
             _disposed.Cancel();
@@ -69,6 +72,10 @@
                     _logger.LogTrace("Polling head position {headPosition}. Previous {previousHeadPosition}",
                         headPosition, previousHeadPosition);
                 }
+                catch(Exception) when(_disposed.IsCancellationRequested)
+                {
+                    return;
+                }
                 catch(Exception ex)
                 {
                     _logger.LogError(
@@ -84,7 +91,14 @@
                 }
                 else
                 {
-                    await Task.Delay(_interval, _disposed.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await Task.Delay(_interval, _disposed.Token).ConfigureAwait(false);
+                    }
+                    catch(OperationCanceledException)
+                    {
+                        return;
+                    }
                 }
             }
         }

@@ -9,7 +9,6 @@ namespace SqlStreamStore.Infrastructure
     using Microsoft.Extensions.Logging.Abstractions;
     using SqlStreamStore.Streams;
     using SqlStreamStore.Subscriptions;
-    using SqlStreamStore;
     using SqlStreamStore.Imports.Ensure.That;
 
     /// <summary>
@@ -29,13 +28,33 @@ namespace SqlStreamStore.Infrastructure
         /// </summary>
         protected readonly ILoggerFactory LoggerFactory;
         private bool _isDisposed;
+        // Null when the store filters expired messages itself, with the max age it reads along with them.
         private readonly MetadataMaxAgeCache? _metadataMaxAgeCache;
-        private readonly bool _disableMetadataCache;
         private readonly GapHandlingSettings? _gapHandlingSettings;
 
+        /// <param name="metadataMaxAgeCacheExpiry"></param>
+        /// <param name="metadataMaxAgeCacheMaxSize"></param>
+        /// <param name="getUtcNow"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
+        /// <param name="gapHandlingSettings"></param>
         protected ReadonlyStreamStoreBase(
             TimeSpan metadataMaxAgeCacheExpiry,
             int metadataMaxAgeCacheMaxSize,
+            GetUtcNow? getUtcNow,
+            ILoggerFactory? loggerFactory,
+            GapHandlingSettings? gapHandlingSettings = null)
+            : this(getUtcNow, loggerFactory, gapHandlingSettings)
+        {
+            _metadataMaxAgeCache = new MetadataMaxAgeCache(this,
+                metadataMaxAgeCacheExpiry,
+                metadataMaxAgeCacheMaxSize,
+                _getUtcNow);
+        }
+
+        /// <param name="getUtcNow"></param>
+        /// <param name="loggerFactory">Creates the loggers of the store. <c>null</c> disables logging.</param>
+        /// <param name="gapHandlingSettings"></param>
+        protected ReadonlyStreamStoreBase(
             GetUtcNow? getUtcNow,
             ILoggerFactory? loggerFactory,
             GapHandlingSettings? gapHandlingSettings = null)
@@ -43,21 +62,6 @@ namespace SqlStreamStore.Infrastructure
             _getUtcNow = getUtcNow ?? SystemClock.GetUtcNow;
             LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
             Logger = LoggerFactory.CreateLogger(GetType());
-
-            _metadataMaxAgeCache = new MetadataMaxAgeCache(this,
-                metadataMaxAgeCacheExpiry,
-                metadataMaxAgeCacheMaxSize,
-                _getUtcNow);
-
-            _gapHandlingSettings = gapHandlingSettings;
-        }
-
-        protected ReadonlyStreamStoreBase(GetUtcNow? getUtcNow, ILoggerFactory? loggerFactory, GapHandlingSettings? gapHandlingSettings = null)
-        {
-            _getUtcNow = getUtcNow ?? SystemClock.GetUtcNow;
-            LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-            Logger = LoggerFactory.CreateLogger(GetType());
-            _disableMetadataCache = true;
             _gapHandlingSettings = gapHandlingSettings;
         }
 
@@ -311,6 +315,11 @@ namespace SqlStreamStore.Infrastructure
 
         public void Dispose()
         {
+            if(_isDisposed)
+            {
+                return;
+            }
+
             OnDispose?.Invoke();
             Dispose(true);
             GC.SuppressFinalize(this);
@@ -413,14 +422,12 @@ namespace SqlStreamStore.Infrastructure
             ReadNextStreamPage readNext,
             CancellationToken cancellationToken)
         {
-            if(page.StreamId.StartsWith("$"))
+            if(_metadataMaxAgeCache == null || page.StreamId.StartsWith('$'))
             {
                 return page;
             }
 
-            int? maxAge = _metadataMaxAgeCache == null
-                ? null
-                : await _metadataMaxAgeCache.GetMaxAge(page.StreamId, cancellationToken).ConfigureAwait(false);
+            var maxAge = await _metadataMaxAgeCache.GetMaxAge(page.StreamId, cancellationToken).ConfigureAwait(false);
             if(!maxAge.HasValue)
             {
                 return page;
@@ -458,7 +465,7 @@ namespace SqlStreamStore.Infrastructure
             ReadNextAllPage readNext,
             CancellationToken cancellationToken)
         {
-            if(_disableMetadataCache)
+            if(_metadataMaxAgeCache == null)
             {
                 return readAllPage;
             }
@@ -473,9 +480,7 @@ namespace SqlStreamStore.Infrastructure
                     continue;
                 }
 
-                int? maxAge = _metadataMaxAgeCache == null
-                    ? null
-                    : await _metadataMaxAgeCache.GetMaxAge(streamMessage.StreamId, cancellationToken).ConfigureAwait(false);
+                var maxAge = await _metadataMaxAgeCache.GetMaxAge(streamMessage.StreamId, cancellationToken).ConfigureAwait(false);
                 if(!maxAge.HasValue)
                 {
                     valid.Add(streamMessage);
@@ -510,7 +515,7 @@ namespace SqlStreamStore.Infrastructure
             var currentUtc = _getUtcNow();
             foreach(var message in messages)
             {
-                if(message.StreamId.StartsWith("$"))
+                if(message.StreamId.StartsWith('$'))
                 {
                     valid.Add(message);
                     continue;

@@ -37,7 +37,11 @@
             }
 
             Logger.LogDebug("'ReadAllForwardsInternal' | {amountOfMessages} messages found | Correlation: {correlation}", messages.Count, correlation);
-            
+
+            // The next position follows the last message that was read, whether or not that message is
+            // returned: a page of which every message has expired must not end the paging.
+            var nextPosition = messages[messages.Count - 1].Position + 1;
+
             // If GapHandlingSettings is null, then 'Gaps' are handled in another layer (the generic base)
             // See ReadAllForwards in the ReadonlyStreamStoreBase class
             if(_settings.GapHandlingSettings != null)
@@ -50,10 +54,9 @@
             }
 
             var filteredMessages = FilterExpired(messages, maxAgeDict);
-            var nextPosition = filteredMessages[filteredMessages.Count - 1].Position + 1;
 
             Logger.LogDebug("'ReadAllForwardsInternal' from '{fromPositionInclusive}' completed | {amountOfMessages} messages found | NextPosition: {nextPosition} | IsEnd: {isEnd} | Correlation: {correlation}", 
-                fromPositionInclusive, messages.Count, nextPosition, isEnd, correlation);
+                fromPositionInclusive, filteredMessages.Count, nextPosition, isEnd, correlation);
             
             return new ReadAllPage(fromPositionInclusive, nextPosition, isEnd, ReadDirection.Forward, readNext, filteredMessages.ToArray());
         }
@@ -123,7 +126,10 @@
                 Logger.LogDebug("Messages are re-read and no gaps remain | Correlation: {correlation}", correlation);
             
             LogMessages(correlation, fromPositionInclusive, trustedMessages.Messages);
-            return trustedMessages;
+
+            // The first read already saw a message after this range when it was not the end. The re-read only
+            // looks at the one position after the range, which can be a gap itself.
+            return (trustedMessages.Messages, trustedMessages.MaxAgeDict, isEnd && trustedMessages.IsEnd);
         }
         
         /// <summary>
@@ -495,12 +501,7 @@
                         var (message, maxAge, _) = await ReadAllStreamMessage(reader, streamIdInfo.PostgresqlStreamId, prefetch).ConfigureAwait(false);
 
                         if(maxAge.HasValue)
-                        {
-                            if(!maxAgeDict.ContainsKey(message.StreamId))
-                            {
-                                maxAgeDict.Add(message.StreamId, maxAge.Value);
-                            }
-                        }
+                            maxAgeDict.TryAdd(message.StreamId, maxAge.Value);
 
                         messages.Add(message);
                         lastOrdinal = message.Position;

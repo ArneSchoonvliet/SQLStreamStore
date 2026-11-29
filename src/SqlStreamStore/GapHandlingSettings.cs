@@ -2,8 +2,27 @@
 {
     using System;
 
+    /// <summary>
+    ///     Configures how reading all streams deals with gaps in the positions, which appear while
+    ///     transactions that already took a position have not been committed yet.
+    /// </summary>
     public class GapHandlingSettings
     {
+        /// <summary>
+        ///     Initializes a new instance of <see cref="GapHandlingSettings"/>.
+        /// </summary>
+        /// <param name="minimumWarnTime">See <see cref="MinimumWarnTime"/>.</param>
+        /// <param name="skipTime">See <see cref="SkipTime"/>.</param>
+        /// <param name="safetyGap">See <see cref="SafetyGap"/>.</param>
+        /// <param name="initialPollingDelay">See <see cref="InitialPollingDelay"/>.</param>
+        /// <param name="pollingBackoffIncrement">See <see cref="PollingBackoffIncrement"/>.</param>
+        /// <param name="pollingBackoffIntervalCount">See <see cref="PollingBackoffIntervalCount"/>.</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        ///     A time, delay or increment is negative, or <paramref name="pollingBackoffIntervalCount"/> is not positive.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        ///     <paramref name="minimumWarnTime"/> is not less than <paramref name="skipTime"/>.
+        /// </exception>
         public GapHandlingSettings(
             long minimumWarnTime,
             long skipTime,
@@ -12,8 +31,14 @@
             int pollingBackoffIncrement = 25,
             int pollingBackoffIntervalCount = 5)
         {
+            ArgumentOutOfRangeException.ThrowIfNegative(minimumWarnTime);
+            ArgumentOutOfRangeException.ThrowIfNegative(initialPollingDelay);
+            ArgumentOutOfRangeException.ThrowIfNegative(pollingBackoffIncrement);
+            // The polling loop divides by it.
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pollingBackoffIntervalCount);
+
             if(minimumWarnTime >= skipTime)
-                throw new ArgumentException("'MinimumWarnTime' is not allowed to be bigger or equal then 'SkipTime'");
+                throw new ArgumentException("'MinimumWarnTime' must be less than 'SkipTime'.", nameof(minimumWarnTime));
 
             MinimumWarnTime = minimumWarnTime;
             SkipTime = skipTime;

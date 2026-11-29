@@ -40,12 +40,11 @@
             var settings = new PostgresStreamStoreSettings(ConnectionString, gapHandlingSettings)
             {
                 Schema = _schema,
-                ScavengeAsynchronously = scavengeAsynchronously,
-                // Program.Main configures Serilog's static logger; send the store's logs there too.
-                LoggerFactory = new SerilogLoggerFactory()
+                ScavengeAsynchronously = scavengeAsynchronously
             };
 
-            return new PostgresStreamStore(settings);
+            // Program.Main configures Serilog's static logger; send the store's logs there too.
+            return new PostgresStreamStore(settings, new SerilogLoggerFactory());
         }
 
         public void Dispose()

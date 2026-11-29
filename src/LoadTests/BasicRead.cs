@@ -12,7 +12,7 @@ internal class BasicRead : LoadTest
         public override async Task Run(CancellationToken ct)
         {
             Output.WriteLine("");
-            Output.WriteLine(ConsoleColor.Green, "Appends events to a single stream and reads all");
+            Output.WriteLine(ConsoleColor.Green, "Appends events to streams from 10 parallel tasks and reads them all back.");
             Output.WriteLine("");
 
             var (streamStore, dispose) = await GetStore(ct);
@@ -25,17 +25,20 @@ internal class BasicRead : LoadTest
 
                 int readPageSize = Input.ReadInt("Read page size: ", 1, 10000);
 
-                var messageNumbers = new int[numberOfMessagesPerAmend];
                 string jsonData = $@"{{""b"": ""{new string('a', messageJsonDataSize * 1024)}""}}";
 
                 var stopwatch = Stopwatch.StartNew();
-                int count = 1;
+                int count = 0;
 
-                var l = new List<Task>();
+                var tasks = new List<Task>();
                 for (int i = 0; i < 10; i++)
                 {
+                    // A copy: the tasks start after the loop has moved on.
+                    var taskNumber = i;
                     var task = Task.Run(async () =>
                     {
+                        // The numbers become message ids, so every task has its own and takes them atomically.
+                        var messageNumbers = new int[numberOfMessagesPerAmend];
                         for (int j = 0; j < numberOfStreams; j++)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -43,14 +46,14 @@ internal class BasicRead : LoadTest
                             {
                                 for (int t = 0; t < numberOfMessagesPerAmend; t++)
                                 {
-                                    messageNumbers[t] = count++;
+                                    messageNumbers[t] = Interlocked.Increment(ref count);
                                 }
 
                                 var newMessages = MessageFactory
                                     .CreateNewStreamMessages(jsonData, messageNumbers);
 
                                 await streamStore.AppendToStream(
-                                    $"stream-{j + i}",
+                                    $"stream-{j + taskNumber}",
                                     ExpectedVersion.Any,
                                     newMessages,
                                     ct);
@@ -63,28 +66,26 @@ internal class BasicRead : LoadTest
                             }
                         }
                     });
-                    l.Add(task);
+                    tasks.Add(task);
                 }
 
-                await Task.WhenAll(l);
+                await Task.WhenAll(tasks);
 
                 stopwatch.Stop();
                 var rate = Math.Round((decimal)count / stopwatch.ElapsedMilliseconds * 1000, 0);
 
                 Output.WriteLine("");
-                Output.WriteLine($"> {count - 1} messages written in {stopwatch.Elapsed} ({rate} m/s)");
-
-                Output.WriteLine("");
                 Output.WriteLine($"> {count} messages written in {stopwatch.Elapsed} ({rate} m/s)");
 
-                ReadAllPage readAllPage = await streamStore.ReadAllForwards(StreamVersion.Start, readPageSize, true, ct);
-                do
+                ReadAllPage readAllPage = await streamStore.ReadAllForwards(Position.Start, readPageSize, true, ct);
+                int read = readAllPage.Messages.Length;
+                while (!readAllPage.IsEnd)
                 {
                     readAllPage = await readAllPage.ReadNext(ct);
-                } while (!readAllPage.IsEnd);
+                    read += readAllPage.Messages.Length;
+                }
 
-
-                Output.WriteLine($"> Stream Message length: {readAllPage.Messages.Length}");
+                Output.WriteLine($"> {read} messages read");
             }
             finally
             {

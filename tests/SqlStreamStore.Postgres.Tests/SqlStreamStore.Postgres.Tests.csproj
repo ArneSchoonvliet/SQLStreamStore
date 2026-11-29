@@ -13,10 +13,14 @@
     <EmbeddedResource Include="LegacySchemas\*.sql" LogicalName="LegacySchemas.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The container of an application, for the tests of AddPostgresStreamStore. Not in a baseline run:
+         the released package does not have it, and its tests keep the packages they had. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Condition="'$(Baseline)' == ''" />
     <PackageReference Include="Newtonsoft.Json" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SqlStreamStore.Postgres\SqlStreamStore.Postgres.csproj" />
+    <ProjectReference Include="..\..\src\SqlStreamStore.Postgres\SqlStreamStore.Postgres.csproj" Condition="'$(Baseline)' == ''" />
+    <PackageReference Include="SqlStreamStore.Postgres" Condition="'$(Baseline)' != ''" />
     <ProjectReference Include="..\..\src\SqlStreamStore.TestUtils\SqlStreamStore.TestUtils.csproj" />
   </ItemGroup>
 </Project>

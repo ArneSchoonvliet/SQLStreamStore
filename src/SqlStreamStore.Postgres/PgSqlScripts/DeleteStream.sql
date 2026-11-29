@@ -9,37 +9,32 @@ CREATE OR REPLACE FUNCTION __schema__.delete_stream(
   RETURNS VOID
 AS $F$
 DECLARE
-  _stream_id_internal    INT;
-  _latest_stream_version INT;
-  _affected              INT;
+  _stream_id_internal INT;
+  _stream_version     INT;
+  _affected           INT;
 BEGIN
   IF _created_utc IS NULL
   THEN
     _created_utc = now() at time zone 'utc';
   END IF;
-  SELECT __schema__.streams.id_internal
-      INTO _stream_id_internal
+
+  /* The version of the stream, not that of its last message: it is the version readers and writers
+     know, and it does not go back when the last message is deleted. */
+  SELECT __schema__.streams.id_internal, __schema__.streams.version
+      INTO _stream_id_internal, _stream_version
   FROM __schema__.streams
   WHERE __schema__.streams.id = _stream_id;
 
-  IF _expected_version = -1 /* ExpectedVersion.NoStream */
+  IF _expected_version = -3 /* ExpectedVersion.NoStream */
   THEN
-    RAISE EXCEPTION 'WrongExpectedVersion';
-  ELSIF _expected_version >= 0 /* ExpectedVersion */
+    IF _stream_id_internal IS NOT NULL
     THEN
-      IF _stream_id_internal IS NULL
-      THEN
-        RAISE EXCEPTION 'WrongExpectedVersion';
-      END IF;
-
-      SELECT __schema__.messages.stream_version
-          INTO _latest_stream_version
-      FROM __schema__.messages
-      WHERE __schema__.messages.stream_id_internal = _stream_id_internal
-      ORDER BY __schema__.messages.position DESC
-      LIMIT 1;
-
-      IF _latest_stream_version != _expected_version
+      RAISE EXCEPTION 'WrongExpectedVersion';
+    END IF;
+  ELSIF _expected_version <> -2 /* ExpectedVersion.Any */
+    THEN
+      /* A version, or ExpectedVersion.EmptyStream: -1, which is the version of an empty stream. */
+      IF _stream_id_internal IS NULL OR _stream_version <> _expected_version
       THEN
         RAISE EXCEPTION 'WrongExpectedVersion';
       END IF;
@@ -48,15 +43,9 @@ BEGIN
   DELETE FROM __schema__.messages WHERE __schema__.messages.stream_id_internal = _stream_id_internal;
 
   DELETE FROM __schema__.streams WHERE __schema__.streams.id = _stream_id;
-
-  IF (_deletion_tracking_disabled = TRUE)
-      THEN
-      RETURN;
-  END IF;
-
   GET DIAGNOSTICS _affected = ROW_COUNT;
 
-  IF _affected > 0
+  IF _affected > 0 AND NOT _deletion_tracking_disabled
   THEN
     PERFORM __schema__.append_to_stream(
               _deleted_stream_id,

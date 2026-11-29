@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Postgre SQL provider for SQL StreamStore</Description>
+    <Description>PostgreSQL provider for SQL Stream Store.</Description>
     <AssemblyTitle>Stream Store - Postgres</AssemblyTitle>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>SqlStreamStore.Postgres</AssemblyName>
@@ -11,6 +11,7 @@
     <EmbeddedResource Include="PgSqlScripts\*.sql" Exclude="bin\**;obj\**;packages\**;@(EmbeddedResource)" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Npgsql" />
   </ItemGroup>
   <ItemGroup>

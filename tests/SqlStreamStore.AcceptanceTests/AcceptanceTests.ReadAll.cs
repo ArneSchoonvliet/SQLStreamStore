@@ -255,5 +255,47 @@
             
             Assert.Equal(streamId, result.Messages[0].StreamId);
         }
+
+        // How a projection is rebuilt: page after page from the position after the last message it got,
+        // until a page is empty and the end. Deleted streams leave gaps in the positions.
+        [Fact, Trait("Category", "ReadAll")]
+        public async Task When_read_all_forwards_page_by_page_from_the_position_after_the_last_message_then_should_read_every_message_once()
+        {
+            await Store.AppendToStream("stream-1", ExpectedVersion.NoStream, CreateNewStreamMessages(1, 2, 3));
+            await Store.AppendToStream("stream-2", ExpectedVersion.NoStream, CreateNewStreamMessages(4, 5, 6));
+            await Store.AppendToStream("stream-3", ExpectedVersion.NoStream, CreateNewStreamMessages(7, 8, 9));
+            await Store.DeleteStream("stream-2");
+            await Store.AppendToStream("stream-4", ExpectedVersion.NoStream, CreateNewStreamMessages(10, 11));
+            var everything = (await Store.ReadAllForwards(Position.Start, 100)).Messages;
+
+            var read = new List<StreamMessage>();
+            var pages = 0;
+            long nextPosition = Position.Start;
+            while(true)
+            {
+                var page = await Store.ReadAllForwards(nextPosition, 2);
+                (++pages).ShouldBeLessThan(20, "The paging does not end.");
+                page.FromPosition.ShouldBe(nextPosition);
+                if(page.Messages.Length == 0)
+                {
+                    // Without streams that have a max age, only the last page is empty.
+                    page.IsEnd.ShouldBeTrue();
+                    page.NextPosition.ShouldBe(page.FromPosition);
+                    break;
+                }
+
+                read.AddRange(page.Messages);
+                nextPosition = page.Messages.Last().Position + 1;
+            }
+
+            // The messages of stream-1, stream-3 and stream-4, and the one that says stream-2 was deleted.
+            read.Count.ShouldBe(9);
+            read.Select(message => message.Position).ShouldBe(everything.Select(message => message.Position));
+            read.Select(message => message.MessageId).ShouldBe(everything.Select(message => message.MessageId));
+            read.Select(message => message.Position).ShouldBeInOrder();
+            read.Where(message => message.StreamId != Deleted.DeletedStreamId)
+                .Select(message => message.MessageId)
+                .ShouldBe(CreateNewStreamMessages(1, 2, 3, 7, 8, 9, 10, 11).Select(message => message.MessageId));
+        }
     }
 }

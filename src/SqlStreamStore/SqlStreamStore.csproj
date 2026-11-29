@@ -3,7 +3,6 @@
     <Description>A library for writing and reading streams (also known as an 'event store') with a focus on SQL based implementations. This contains the core interfaces and abstractions.</Description>
     <AssemblyTitle>SQL Stream Store</AssemblyTitle>
     <TargetFramework>net10.0</TargetFramework>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AssemblyName>SqlStreamStore</AssemblyName>
     <PackageId>SqlStreamStore</PackageId>
   </PropertyGroup>

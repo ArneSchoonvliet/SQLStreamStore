@@ -13,16 +13,16 @@ namespace SqlStreamStore
     ///     has its own <c>new_stream_message</c> composite type, so the store has to tell Npgsql which
     ///     one it means.
     /// </summary>
-    public class MultipleSchemasTests : IClassFixture<PostgresStreamStoreV3FixturePool>
+    public class MultipleSchemasTests : IClassFixture<PostgresStreamStoreFixturePool>
     {
         // Only this class uses these pool keys, so the extra schema never leaks into other tests' databases.
         private const string SchemaA = "tenant_a";
         private const string SchemaB = "tenant_b";
 
-        private readonly PostgresStreamStoreV3FixturePool _fixturePool;
+        private readonly PostgresStreamStoreFixturePool _fixturePool;
         private readonly ITestOutputHelper _output;
 
-        public MultipleSchemasTests(PostgresStreamStoreV3FixturePool fixturePool, ITestOutputHelper output)
+        public MultipleSchemasTests(PostgresStreamStoreFixturePool fixturePool, ITestOutputHelper output)
         {
             _fixturePool = fixturePool;
             _output = output;
@@ -55,6 +55,7 @@ namespace SqlStreamStore
             await ExerciseEveryWriteOperation(storeA, storeB);
         }
 
+#if !BASELINE // Enlist is new.
         [Fact]
         public async Task Stores_in_different_schemas_can_write_in_the_same_transaction()
         {
@@ -80,6 +81,7 @@ namespace SqlStreamStore
             (await storeB.ReadStreamForwards("stream-1", StreamVersion.Start, 10)).Messages
                 .Select(m => m.MessageId).ShouldBe(new[] { Id(2), Id(3) });
         }
+#endif
 
         /// <summary>
         ///     Every operation that sends a <c>new_stream_message</c> to the server: append (array),

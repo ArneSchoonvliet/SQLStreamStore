@@ -10,20 +10,8 @@ updates:
     interval: monthly
   open-pull-requests-limit: 10
   ignore:
-  - dependency-name: Microsoft.AspNetCore.TestHost
-    versions:
-    - 5.0.1
-    - 5.0.2
-  - dependency-name: Microsoft.Data.Sqlite
-    versions:
-    - 5.0.1
-    - 5.0.2
-  - dependency-name: Microsoft.NET.Test.Sdk
-    versions:
-    - 16.8.3
+  # What the packages depend on: the lowest versions the code works with, raised only when the code
+  # needs it (see Directory.Packages.props). A higher version here forces it on every application.
   - dependency-name: Npgsql
-    versions:
-    - 5.0.1.1
-  - dependency-name: Bullseye
-    versions:
-    - 3.5.0
+  - dependency-name: Microsoft.Extensions.Logging.Abstractions
+  - dependency-name: Microsoft.Extensions.DependencyInjection.Abstractions

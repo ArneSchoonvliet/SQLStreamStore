@@ -1,6 +1,5 @@
 ﻿namespace SqlStreamStore
 {
-    using System;
     using System.Collections.Generic;
     using System.Collections.ObjectModel;
     using System.Data;
@@ -34,33 +33,6 @@
 
             var messages = new List<StreamMessage>();
 
-            Func<ReadOnlyCollection<StreamMessage>, int, int> getNextVersion;
-
-            if(direction == ReadDirection.Forward)
-            {
-                getNextVersion = (events, lastVersion) =>
-                {
-                    if(events.Any())
-                    {
-                        return events.Last().StreamVersion + 1;
-                    }
-
-                    return lastVersion + 1;
-                };
-            }
-            else
-            {
-                getNextVersion = (events, lastVersion) =>
-                {
-                    if(events.Any())
-                    {
-                        return events.Last().StreamVersion - 1;
-                    }
-
-                    return -1;
-                };
-            }
-
             var refcursorSql = new StringBuilder();
 
             using(var command = BuildFunctionCommand(_schema.Read,
@@ -86,11 +58,6 @@
                     return new ReadStreamPage(streamId.IdOriginal, PageReadStatus.StreamNotFound, start, -1, -1, -1, direction, true, readNext);
                 }
 
-                if(messages.Count == count)
-                {
-                    messages.Add(default);
-                }
-
                 await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
 
                 var lastVersion = reader.GetInt32(0);
@@ -114,6 +81,19 @@
 
                 var readOnlyMessages = messages.AsReadOnly();
 
+                // The next version follows the last message that was read, whether or not that message is
+                // returned: a page of which every message has expired must not end the paging.
+                int nextVersion;
+                if(messages.Count > 0)
+                {
+                    var lastVersionRead = messages[messages.Count - 1].StreamVersion;
+                    nextVersion = direction == ReadDirection.Forward ? lastVersionRead + 1 : lastVersionRead - 1;
+                }
+                else
+                {
+                    nextVersion = direction == ReadDirection.Forward ? lastVersion + 1 : -1;
+                }
+
                 var filteredMessages = maxAge.HasValue
                     ? FilterExpired(readOnlyMessages, new ReadOnlyDictionary<string, int>(new Dictionary<string, int> { { streamId.IdOriginal, maxAge.Value } }))
                     : readOnlyMessages;
@@ -121,7 +101,7 @@
                 return new ReadStreamPage(streamId.IdOriginal,
                     PageReadStatus.Success,
                     start,
-                    getNextVersion(filteredMessages, lastVersion),
+                    nextVersion,
                     lastVersion,
                     lastPosition,
                     direction,
@@ -194,6 +174,19 @@
         {
             using(var connection = await OpenConnection(cancellationToken).ConfigureAwait(false))
             using(var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return await ReadHeadPositionInTransaction(transaction, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        ///     The position of the last message that the transaction can see: the committed ones, and
+        ///     the ones it appended itself.
+        /// </summary>
+        private async Task<long> ReadHeadPositionInTransaction(
+            NpgsqlTransaction transaction,
+            CancellationToken cancellationToken)
+        {
             using(var command = BuildFunctionCommand(_schema.ReadAllHeadPosition, transaction))
             {
                 var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);

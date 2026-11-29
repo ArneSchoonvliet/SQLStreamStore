@@ -18,12 +18,17 @@
             int chunkSize = 100;
             var (store, dispose) = await GetStore(ct);
 
-            Task saveTask = GenerateMessages(store, chunksCount, chunkSize);
-            Task readTask = GetManyPagesAsync(store, chunksCount, chunkSize);
+            try
+            {
+                Task saveTask = GenerateMessages(store, chunksCount, chunkSize);
+                Task readTask = GetManyPagesAsync(store, chunksCount, chunkSize);
 
-            await Task.WhenAll(saveTask, readTask);
-
-            dispose();
+                await Task.WhenAll(saveTask, readTask);
+            }
+            finally
+            {
+                dispose();
+            }
         }
 
         private static async Task GenerateMessages(IStreamStore store, int chunksCount, int chunkSize)
@@ -70,7 +75,7 @@
                     if (page.IsEnd)
                     {
 
-                        Thread.Sleep(10);
+                        await Task.Delay(10);
                         timesSlept++;
                     }
                     else

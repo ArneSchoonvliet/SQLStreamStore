@@ -46,25 +46,10 @@
             };
         }
 
-        public static NpgsqlParameter MetadataStreamId(PostgresqlStreamId value)
-        {
-            return new NpgsqlParameter<string>
-            {
-                NpgsqlDbType = NpgsqlDbType.Char,
-                Size = StreamIdSize,
-                TypedValue = value.Id
-            };
-        }
+        public static NpgsqlParameter MetadataStreamId(PostgresqlStreamId value) => StreamId(value);
 
-        public static NpgsqlParameter MetadataStreamIdOriginal(PostgresqlStreamId value)
-        {
-            return new NpgsqlParameter<string>
-            {
-                NpgsqlDbType = NpgsqlDbType.Char,
-                Size = StreamIdSize,
-                TypedValue = value.IdOriginal
-            };
-        }
+        // Same type as any other original id: as a CHAR(42) the id of the metadata stream was cut off.
+        public static NpgsqlParameter MetadataStreamIdOriginal(PostgresqlStreamId value) => StreamIdOriginal(value);
 
         public static NpgsqlParameter DeletedMessages(Schema schema, PostgresqlStreamId streamId, params Guid[] messageIds)
         {

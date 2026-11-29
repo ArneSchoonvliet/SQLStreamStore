@@ -282,7 +282,8 @@
         /// Lists Streams in SQL Stream Store
         /// </summary>
         /// <param name="pattern">
-        ///     The <see cref="Pattern"/> used to match a stream id.
+        ///     The <see cref="Pattern"/> used to match a stream id. Its text is a SQL <c>LIKE</c> pattern:
+        ///     <c>%</c> and <c>_</c> in it are wildcards, see <see cref="Pattern"/>.
         /// </param>
         /// <param name="maxCount">
         ///     The maximum number of results

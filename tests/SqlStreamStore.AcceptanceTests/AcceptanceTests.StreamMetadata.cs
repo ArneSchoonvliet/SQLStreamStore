@@ -160,5 +160,17 @@
             metadata.MaxCount.ShouldBe(2);
             metadata.MetadataJson.ShouldBeNull();
         }
+
+        [Fact, Trait("Category", "StreamMetadata")]
+        public async Task When_set_metadata_then_metadata_message_should_have_the_metadata_stream_id()
+        {
+            // Longer than the 42 characters of the internal (hashed) stream id.
+            var streamId = "stream-" + new string('a', 60);
+
+            await Store.SetStreamMetadata(streamId, maxAge: 2, maxCount: 3, metadataJson: "meta");
+
+            var page = await Store.ReadAllForwards(Position.Start, 10);
+            page.Messages.Select(message => message.StreamId).ShouldBe(new[] { "$$" + streamId });
+        }
     }
 }

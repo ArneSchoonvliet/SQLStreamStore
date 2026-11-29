@@ -2,8 +2,6 @@
 {
     using System;
     using System.Text.RegularExpressions;
-    using Microsoft.Extensions.Logging;
-    using Microsoft.Extensions.Logging.Abstractions;
     using Npgsql;
     using SqlStreamStore.Imports.Ensure.That;
     using SqlStreamStore.Infrastructure;
@@ -13,7 +11,6 @@
     {
         private string _schema = "public";
         private GetUtcNow _getUtcNow = SystemClock.GetUtcNow;
-        private ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
 
         /// <summary>
         /// Initializes a new instance of <see cref="PostgresStreamStoreSettings"/>.
@@ -44,8 +41,10 @@
             InternalManagedDataSource = internalManagedDataSource;
             GapHandlingSettings = gapHandlingSettings;
 
-            // Reads LoggerFactory when the notifier is created, so the order of property assignment does not matter.
-            CreateStreamStoreNotifier = store => new PollingStreamStoreNotifier(store, loggerFactory: LoggerFactory);
+            // The notifier logs where its store logs.
+            CreateStreamStoreNotifier = store => new PollingStreamStoreNotifier(
+                store,
+                loggerFactory: (store as PostgresStreamStore)?.ComponentLoggerFactory);
         }
 
         private static NpgsqlDataSource BuildDataSource(string connectionString)
@@ -125,17 +124,6 @@
         {
             get => _getUtcNow;
             set => _getUtcNow = value ?? SystemClock.GetUtcNow;
-        }
-
-        /// <summary>
-        ///     Creates the loggers of the store, its subscriptions and the default notifier. The log
-        ///     categories are the full type names, e.g. <c>SqlStreamStore.PostgresStreamStore</c>.
-        ///     Defaults to no logging.
-        /// </summary>
-        public ILoggerFactory LoggerFactory
-        {
-            get => _loggerFactory;
-            set => _loggerFactory = value ?? NullLoggerFactory.Instance;
         }
 
         /// <summary>

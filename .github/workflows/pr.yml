@@ -3,6 +3,14 @@ name: PR
 on:
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push to the pull request makes the run for the previous one pointless.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -12,6 +20,7 @@ jobs:
 
     runs-on: ubuntu-latest
     name: Test ${{ matrix.test }}
+    timeout-minutes: 20
 
     steps:
     - name: Checkout
